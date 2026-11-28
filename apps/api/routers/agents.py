@@ -310,6 +310,45 @@ async def disable_agent(agent_id: str, current_user: User = Depends(require_perm
     await _verify_and_get_agent(agent_id, current_user, db, require_mutation=True)
     return await agent_sdk.disableAgent(agent_id)
 
+async def _resolve_or_create_guest_conversation(
+    db: AsyncSession,
+    agent_id: str,
+    effective_org_id: str,
+    effective_prop_id: str,
+    channel: str,
+    requested_conv_id: Optional[str],
+    guest_token: Optional[str],
+) -> Conversation:
+    """Joins an existing conversation ONLY with a valid guest token bound to that conversation_id and org_id; otherwise starts a new one."""
+    conv = None
+    if requested_conv_id and guest_token:
+        conv_stmt = select(Conversation).where(Conversation.id == requested_conv_id)
+        conv_res = await db.execute(conv_stmt)
+        candidate_conv = conv_res.scalar_one_or_none()
+        if candidate_conv and candidate_conv.agent_id == agent_id and candidate_conv.organization_id == effective_org_id:
+            try:
+                gdata = decode_guest_session_token(guest_token)
+                if gdata.get("conv_id") == candidate_conv.id and gdata.get("org_id") == effective_org_id:
+                    conv = candidate_conv
+            except Exception:
+                conv = None
+
+    if not conv:
+        conv = Conversation(
+            id=f"conv_{uuid.uuid4().hex[:12]}",
+            organization_id=effective_org_id,
+            property_id=effective_prop_id,
+            agent_id=agent_id,
+            channel=channel,
+            customer_name="Guest",
+            status=ConversationStatus.AI_ACTIVE,
+            is_human_takeover=False,
+        )
+        db.add(conv)
+        await db.flush()
+    return conv
+
+
 @router.post("/{agent_id}/chat", tags=["Data Plane - Agent Execution"])
 @limiter.limit("30/minute")
 async def agent_chat(request: Request, agent_id: str, req: AgentChatRequest, db: AsyncSession = Depends(get_db)):
@@ -362,38 +401,17 @@ async def agent_chat(request: Request, agent_id: str, req: AgentChatRequest, db:
     if not allowed:
         raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=f"Billing quota exceeded: {reason}")
 
-    # 1. Resolve or provision Conversation with strict tenant & agent boundary checking
-    conv = None
+    # 1. Resolve or provision Conversation with strict guest-token binding
     token_to_verify = req.guest_token or request.headers.get("x-guest-token")
-    if req.conversation_id:
-        conv_stmt = select(Conversation).where(Conversation.id == req.conversation_id)
-        conv_res = await db.execute(conv_stmt)
-        candidate_conv = conv_res.scalar_one_or_none()
-        if candidate_conv and candidate_conv.agent_id == agent.id and candidate_conv.organization_id == effective_org_id:
-            if token_to_verify:
-                try:
-                    gdata = decode_guest_session_token(token_to_verify)
-                    if gdata.get("conv_id") == candidate_conv.id and gdata.get("org_id") == effective_org_id:
-                        conv = candidate_conv
-                except Exception:
-                    conv = None
-            else:
-                conv = candidate_conv
-
-    if not conv:
-        conv_id = f"conv_{uuid.uuid4().hex[:12]}"
-        conv = Conversation(
-            id=conv_id,
-            organization_id=effective_org_id,
-            property_id=effective_prop_id,
-            agent_id=agent_id,
-            channel=req.channel,
-            customer_name="Guest",
-            status=ConversationStatus.AI_ACTIVE,
-            is_human_takeover=False
-        )
-        db.add(conv)
-        await db.flush()
+    conv = await _resolve_or_create_guest_conversation(
+        db=db,
+        agent_id=agent.id,
+        effective_org_id=effective_org_id,
+        effective_prop_id=effective_prop_id,
+        channel=req.channel,
+        requested_conv_id=req.conversation_id,
+        guest_token=token_to_verify,
+    )
 
     guest_session_token = create_guest_session_token(conversation_id=conv.id, organization_id=effective_org_id)
 
@@ -589,38 +607,17 @@ async def agent_chat_stream(request: Request, agent_id: str, req: AgentChatReque
     if not allowed:
         raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=f"Billing quota exceeded: {reason}")
 
-    # 1. Resolve or provision Conversation with strict tenant & agent boundary checking
-    conv = None
+    # 1. Resolve or provision Conversation with strict guest-token binding
     token_to_verify = req.guest_token or request.headers.get("x-guest-token")
-    if req.conversation_id:
-        conv_stmt = select(Conversation).where(Conversation.id == req.conversation_id)
-        conv_res = await db.execute(conv_stmt)
-        candidate_conv = conv_res.scalar_one_or_none()
-        if candidate_conv and candidate_conv.agent_id == agent.id and candidate_conv.organization_id == effective_org_id:
-            if token_to_verify:
-                try:
-                    gdata = decode_guest_session_token(token_to_verify)
-                    if gdata.get("conv_id") == candidate_conv.id and gdata.get("org_id") == effective_org_id:
-                        conv = candidate_conv
-                except Exception:
-                    conv = None
-            else:
-                conv = candidate_conv
-
-    if not conv:
-        conv_id = f"conv_{uuid.uuid4().hex[:12]}"
-        conv = Conversation(
-            id=conv_id,
-            organization_id=effective_org_id,
-            property_id=effective_prop_id,
-            agent_id=agent_id,
-            channel=req.channel,
-            customer_name="Guest",
-            status=ConversationStatus.AI_ACTIVE,
-            is_human_takeover=False
-        )
-        db.add(conv)
-        await db.flush()
+    conv = await _resolve_or_create_guest_conversation(
+        db=db,
+        agent_id=agent.id,
+        effective_org_id=effective_org_id,
+        effective_prop_id=effective_prop_id,
+        channel=req.channel,
+        requested_conv_id=req.conversation_id,
+        guest_token=token_to_verify,
+    )
 
     guest_session_token = create_guest_session_token(conversation_id=conv.id, organization_id=effective_org_id)
 
