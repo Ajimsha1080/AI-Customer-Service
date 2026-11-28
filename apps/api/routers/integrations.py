@@ -35,6 +35,7 @@ def extract_text_from_file_bytes(filename: str, content_bytes: bytes) -> str:
     return content_bytes.decode("utf-8", errors="ignore")
 
 from services.database.session import get_db, set_tenant_context
+from services.database.rls_bootstrap import lookup_wa_mapping_by_phone
 from services.database.models import (
     User, KnowledgeDocument, Document, LiveUpdate, IntegrationSource, DataAccessPolicy,
     AuditLog, Agent, AgentStatus, AgentConfig, Organization, UserSession,
@@ -1061,13 +1062,8 @@ async def process_whatsapp_inbound_webhook(
             continue
 
         # Route by metadata.phone_number_id through per-tenant channel-mapping table
-        stmt_map = select(WhatsAppChannelMapping).where(
-            WhatsAppChannelMapping.phone_number_id == phone_number_id,
-            WhatsAppChannelMapping.is_active == True
-        )
-        res_map = await db.execute(stmt_map)
-        mapping = res_map.scalar_one_or_none()
-        if not mapping:
+        mapping = await lookup_wa_mapping_by_phone(db, phone_number_id)
+        if not mapping or not mapping.is_active:
             # F2: drop unmapped numbers
             logger.info(f"[WhatsApp] Dropping message from unmapped phone_number_id: {phone_number_id}")
             continue

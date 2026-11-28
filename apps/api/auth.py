@@ -5,7 +5,7 @@ from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 from passlib.context import CryptContext
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import ipaddress
@@ -14,6 +14,11 @@ import uuid
 import hashlib
 from apps.api.config import settings
 from services.database.session import get_db, set_tenant_context
+from services.database.rls_bootstrap import (
+    lookup_api_key_by_hash,
+    lookup_session_by_hash,
+    lookup_user_by_id,
+)
 from services.database.models import User, UserRole, RevokedToken, Organization, CustomRole, UserSession, ApiKey
 
 pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
@@ -494,10 +499,8 @@ async def get_current_user(
     api_key_header = (request.headers.get("x-api-key") or request.headers.get("X-API-Key")) if request else None
     if api_key_header:
         key_hash = hashlib.sha256(api_key_header.strip().encode("utf-8")).hexdigest()
-        stmt_key = select(ApiKey).where(ApiKey.key_hash == key_hash, ApiKey.is_active == True)
-        res_key = await db.execute(stmt_key)
-        api_key_row = res_key.scalar_one_or_none()
-        if not api_key_row:
+        api_key_row = await lookup_api_key_by_hash(db, key_hash)
+        if not api_key_row or not api_key_row.is_active:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key.")
         now = datetime.now(timezone.utc)
         if api_key_row.expires_at:
@@ -579,9 +582,7 @@ async def get_current_user(
         )
 
     # Session Lifecycle & Idle Timeout Enforcement
-    stmt_sess = select(UserSession).where(UserSession.session_token_hash == token_hash)
-    res_sess = await db.execute(stmt_sess)
-    user_sess = res_sess.scalar_one_or_none()
+    user_sess = await lookup_session_by_hash(db, token_hash)
     if not user_sess:
         if settings.is_production or payload.get("is_login") or payload.get("is_impersonation"):
             raise HTTPException(
@@ -590,10 +591,12 @@ async def get_current_user(
                 headers={"WWW-Authenticate": "Bearer"}
             )
         if payload.get("test_synthetic"):
+            synth_org_id = payload.get("org_id") or "org_azure_group"
+            await set_tenant_context(db, synth_org_id)
             user_sess = UserSession(
                 id=f"sess_test_{uuid.uuid4().hex[:8]}",
                 user_id=user_id,
-                organization_id=payload.get("org_id") or "org_azure_group",
+                organization_id=synth_org_id,
                 session_token_hash=token_hash,
                 expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
                 last_activity_at=datetime.now(timezone.utc),
@@ -628,16 +631,34 @@ async def get_current_user(
             detail="Session expired due to inactivity.",
             headers={"WWW-Authenticate": "Bearer"}
         )
-    user_sess.last_activity_at = now
 
-    stmt = select(User).where(User.id == user_id)
-    res = await db.execute(stmt)
-    user = res.scalar_one_or_none()
+    await set_tenant_context(db, user_sess.organization_id)
+    await db.execute(
+        update(UserSession).where(UserSession.id == user_sess.id).values(last_activity_at=now)
+    )
 
-    if not user:
+    user_row = await lookup_user_by_id(db, user_id)
+    if not user_row:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account associated with this token was not found."
+        )
+    if isinstance(user_row, User):
+        user = user_row
+    else:
+        user_role = UserRole(user_row.role) if user_row.role in [r.value for r in UserRole] else UserRole.STAFF
+        user = User(
+            id=user_row.id,
+            organization_id=user_row.organization_id,
+            email=user_row.email,
+            hashed_password=user_row.hashed_password,
+            full_name=user_row.full_name,
+            role=user_role,
+            custom_role_id=user_row.custom_role_id,
+            is_active=user_row.is_active,
+            mfa_enabled=user_row.mfa_enabled,
+            email_verified=user_row.email_verified,
+            created_at=user_row.created_at,
         )
     
     if not user.is_active:

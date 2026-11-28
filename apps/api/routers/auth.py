@@ -7,12 +7,17 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
 from pydantic import BaseModel, EmailStr
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 import httpx
 
 from apps.api.config import settings
-from services.database.session import get_db
+from services.database.session import get_db, set_tenant_context
+from services.database.rls_bootstrap import (
+    lookup_user_by_email,
+    lookup_user_by_id,
+    lookup_invitation_by_token,
+)
 from services.database.models import User, Organization, UserRole, Invitation, SSOConfig, RevokedToken
 from services.database.audit import record_audit_log_async
 from apps.api.auth import (
@@ -114,9 +119,7 @@ async def register(request: Request, req: RegisterRequest, response: Response, d
     The creator is designated as the tenant OWNER.
     """
     validate_password_policy(req.password)
-    stmt = select(User).where(User.email == req.email)
-    res = await db.execute(stmt)
-    if res.scalar_one_or_none():
+    if await lookup_user_by_email(db, req.email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email address is already registered. Please log in or use another email."
@@ -136,6 +139,7 @@ async def register(request: Request, req: RegisterRequest, response: Response, d
     )
     db.add(org)
     await db.flush()
+    await set_tenant_context(db, org.id)
 
     user_id = str(uuid.uuid4())
     user = User(
@@ -194,15 +198,18 @@ async def register(request: Request, req: RegisterRequest, response: Response, d
 @router.post("/accept-invitation")
 async def accept_invitation(req: AcceptInvitationRequest, response: Response, db: AsyncSession = Depends(get_db)):
     """Accepts an organization invitation using a verified token to join an existing tenant."""
-    stmt = select(Invitation).where(Invitation.token == req.invitation_token)
-    res = await db.execute(stmt)
-    inv = res.scalar_one_or_none()
+    inv_row = await lookup_invitation_by_token(db, req.invitation_token)
 
-    if not inv:
+    if not inv_row:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid invitation token."
         )
+
+    await set_tenant_context(db, inv_row.organization_id)
+    stmt = select(Invitation).where(Invitation.id == inv_row.id)
+    res = await db.execute(stmt)
+    inv = res.scalar_one_or_none() or inv_row
 
     if inv.accepted_at is not None:
         raise HTTPException(
@@ -219,10 +226,8 @@ async def accept_invitation(req: AcceptInvitationRequest, response: Response, db
             detail="Invitation token has expired."
         )
 
-    # Check if user already exists
-    stmt_u = select(User).where(User.email == inv.email)
-    res_u = await db.execute(stmt_u)
-    if res_u.scalar_one_or_none():
+    # Check if user already exists (global uniqueness)
+    if await lookup_user_by_email(db, inv.email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"User with email {inv.email} already exists."
@@ -306,9 +311,7 @@ async def accept_invitation(req: AcceptInvitationRequest, response: Response, db
 async def login(request: Request, req: LoginRequest, response: Response, db: AsyncSession = Depends(get_db)):
     client_ip = extract_client_ip(request)
     await check_login_lockout(req.email, client_ip)
-    stmt = select(User).where(User.email == req.email)
-    res = await db.execute(stmt)
-    user = res.scalar_one_or_none()
+    user = await lookup_user_by_email(db, req.email)
     if not user or not verify_password(req.password, user.hashed_password):
         await record_failed_login(req.email, client_ip)
         raise HTTPException(
@@ -321,8 +324,13 @@ async def login(request: Request, req: LoginRequest, response: Response, db: Asy
             detail="User account is deactivated"
         )
 
+    if user.organization_id:
+        await set_tenant_context(db, user.organization_id)
+
+    user_role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
+
     # H15: Check Organization Suspension
-    if user.organization_id and user.role != UserRole.SUPER_ADMIN:
+    if user.organization_id and user_role_val != UserRole.SUPER_ADMIN.value:
         stmt_org = select(Organization).where(Organization.id == user.organization_id)
         res_org = await db.execute(stmt_org)
         org_check = res_org.scalar_one_or_none()
@@ -333,7 +341,7 @@ async def login(request: Request, req: LoginRequest, response: Response, db: Asy
             )
 
     # H16: Enforce email verification before login (or within a grace window)
-    if not user.email_verified and user.role != UserRole.SUPER_ADMIN:
+    if not user.email_verified and user_role_val != UserRole.SUPER_ADMIN.value:
         now = datetime.now(timezone.utc)
         created_at = user.created_at.replace(tzinfo=timezone.utc) if (user.created_at and user.created_at.tzinfo is None) else (user.created_at or now)
         grace_window = timedelta(hours=settings.EMAIL_VERIFICATION_GRACE_HOURS)
@@ -512,9 +520,7 @@ async def google_auth_callback(req: GoogleAuthCallbackRequest, db: AsyncSession 
         )
 
     # Look up existing user
-    stmt = select(User).where(User.email == google_email)
-    res = await db.execute(stmt)
-    user = res.scalar_one_or_none()
+    user = await lookup_user_by_email(db, google_email)
 
     if not user:
         raise HTTPException(
@@ -528,8 +534,13 @@ async def google_auth_callback(req: GoogleAuthCallbackRequest, db: AsyncSession 
             detail="User account is deactivated."
         )
 
+    if user.organization_id:
+        await set_tenant_context(db, user.organization_id)
+
+    user_role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
+
     # H15: Check Organization Suspension for Google OAuth login
-    if user.organization_id and user.role != UserRole.SUPER_ADMIN:
+    if user.organization_id and user_role_val != UserRole.SUPER_ADMIN.value:
         stmt_org = select(Organization).where(Organization.id == user.organization_id)
         res_org = await db.execute(stmt_org)
         org_check = res_org.scalar_one_or_none()
@@ -570,11 +581,11 @@ async def refresh(req: RefreshTokenRequest, request: Request, response: Response
     if not user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
 
-    stmt = select(User).where(User.id == user_id)
-    res = await db.execute(stmt)
-    user = res.scalar_one_or_none()
+    user = await lookup_user_by_id(db, user_id)
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account not found or inactive")
+    if user.organization_id:
+        await set_tenant_context(db, user.organization_id)
 
     family_id = payload.get("family_id") or str(uuid.uuid4())
 
@@ -626,9 +637,7 @@ async def get_me(current_user: User = Depends(get_current_user)):
 @limiter.limit("5/minute")
 async def forgot_password(request: Request, req: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
     """Generates a secure password reset token (timing-safe response with anti-enumeration protection)."""
-    stmt = select(User).where(User.email == req.email)
-    res = await db.execute(stmt)
-    user = res.scalar_one_or_none()
+    user = await lookup_user_by_email(db, req.email)
 
     reset_token = None
     if user and user.is_active:
@@ -706,28 +715,31 @@ async def reset_password(request: Request, req: ResetPasswordRequest, db: AsyncS
     if res_rev.scalars().first():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password reset token has already been used or revoked.")
 
-    stmt = select(User).where(User.id == user_id)
-    res = await db.execute(stmt)
-    user = res.scalar_one_or_none()
-    if not user or not user.is_active:
+    user_row = await lookup_user_by_id(db, user_id)
+    if not user_row or not user_row.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
-    user.hashed_password = hash_password(req.new_password)
+    if user_row.organization_id:
+        await set_tenant_context(db, user_row.organization_id)
+
+    await db.execute(
+        update(User).where(User.id == user_row.id).values(hashed_password=hash_password(req.new_password))
+    )
     # Record token as revoked for single-use guarantee
     db.add(RevokedToken(token=jti_key))
     db.add(RevokedToken(token=token_hash))
 
     # C5: Revoke all active user sessions and refresh tokens on password reset
-    await revoke_all_user_sessions(db=db, user_id=user.id)
+    await revoke_all_user_sessions(db=db, user_id=user_row.id)
     await db.flush()
 
     await record_audit_log_async(
-        org_id=user.organization_id,
-        user_id=user.id,
+        org_id=user_row.organization_id,
+        user_id=user_row.id,
         action="PASSWORD_RESET_COMPLETED",
         target_type="user",
-        target_id=user.id,
-        details={"email": user.email},
+        target_id=user_row.id,
+        details={"email": user_row.email},
         db=db
     )
     return {"message": "Password successfully reset. Please log in with your new password."}
@@ -755,14 +767,16 @@ async def verify_email(req: VerifyEmailRequest, db: AsyncSession = Depends(get_d
     if res_rev.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Verification token has already been used or revoked.")
 
-    stmt = select(User).where(User.id == user_id)
-    res = await db.execute(stmt)
-    user = res.scalar_one_or_none()
-    if not user:
+    user_row = await lookup_user_by_id(db, user_id)
+    if not user_row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
-    user.is_active = True
-    user.email_verified = True
+    if user_row.organization_id:
+        await set_tenant_context(db, user_row.organization_id)
+
+    await db.execute(
+        update(User).where(User.id == user_row.id).values(is_active=True, email_verified=True)
+    )
     db.add(RevokedToken(token=token_hash))
     await db.flush()
     return {"message": "Email address verified successfully. You may now log in."}
@@ -774,9 +788,7 @@ class ResendVerificationRequest(BaseModel):
 async def resend_email_verification(req: ResendVerificationRequest, db: AsyncSession = Depends(get_db)):
     """Generates and sends a new isolated email verification token."""
     clean_email = req.email.strip().lower()
-    stmt = select(User).where(User.email == clean_email)
-    res = await db.execute(stmt)
-    user = res.scalar_one_or_none()
+    user = await lookup_user_by_email(db, clean_email)
     if user and not user.email_verified:
         verify_token = create_special_token(
             token_type="email_verify",

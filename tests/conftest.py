@@ -9,7 +9,7 @@ if REPO_ROOT not in sys.path:
 import pytest
 import pytest_asyncio
 from sqlalchemy import select, text
-from services.database.session import AsyncSessionLocal, engine, Base
+from services.database.session import AsyncSessionLocal, engine, Base, set_tenant_context
 import services.database.models
 from services.database.models import User, Organization, UserRole, Property, LiveUpdate, Restaurant, Agent, AgentType, Subscription
 from apps.api.auth import hash_password
@@ -17,9 +17,9 @@ from apps.api.auth import hash_password
 @pytest_asyncio.fixture(autouse=True, scope="function")
 async def prepare_db():
     """Ensure DB schema and clean test fixtures exist for tests."""
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        if "sqlite" in str(conn.engine.url):
+    if "sqlite" in str(engine.url):
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
             res = await conn.execute(text("PRAGMA table_info(organizations)"))
             cols = [r[1] for r in res.fetchall()]
             if "byok_kms_arn" not in cols:
@@ -30,6 +30,7 @@ async def prepare_db():
                 await conn.execute(text("ALTER TABLE scim_tokens ADD COLUMN is_revoked BOOLEAN DEFAULT 0 NOT NULL"))
 
     async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, "org_azure_group")
         await db.execute(text("DELETE FROM agents WHERE agent_type NOT IN ('CONCIERGE', 'BOOKING', 'AVAILABILITY', 'SUPPORT', 'ACTIVITIES', 'RESTAURANT', 'VOICE', 'HOSTEL_AI_AGENT')"))
         await db.execute(text("DELETE FROM live_updates WHERE id != 'notice_default_1'"))
         await db.execute(text("DELETE FROM restaurants WHERE id != 'rest_default_1'"))

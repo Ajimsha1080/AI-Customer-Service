@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.database.session import get_db, set_tenant_context
+from services.database.rls_bootstrap import lookup_agent_public
 from services.database.models import (
     User, Agent, AgentStatus, AgentConfig, UserRole, Conversation, Message,
     SupportTicket, ConversationStatus, Property, Organization
@@ -30,15 +31,14 @@ metering_service = SaaSMeteringService()
 @public_router.get("/agents/{agent_id}")
 @limiter.limit("60/minute")
 async def get_public_agent(request: Request, agent_id: str, db: AsyncSession = Depends(get_db)):
-    stmt = select(Agent).where(Agent.id == agent_id)
-    res = await db.execute(stmt)
-    agent = res.scalar_one_or_none()
+    agent = await lookup_agent_public(db, agent_id)
     if not agent:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Agent '{agent_id}' not found."
         )
-    if agent.status != AgentStatus.ACTIVE:
+    status_val = agent.status.value if hasattr(agent.status, "value") else str(agent.status)
+    if status_val != AgentStatus.ACTIVE.value:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Agent '{agent_id}' is not active."
@@ -54,6 +54,7 @@ async def get_public_agent(request: Request, agent_id: str, db: AsyncSession = D
             detail=f"Agent '{agent_id}' is not available."
         )
 
+    await set_tenant_context(db, agent.organization_id)
     cfg_stmt = select(AgentConfig).where(AgentConfig.agent_id == agent_id)
     cfg_res = await db.execute(cfg_stmt)
     config = cfg_res.scalar_one_or_none()
@@ -313,9 +314,7 @@ async def disable_agent(agent_id: str, current_user: User = Depends(require_perm
 @limiter.limit("30/minute")
 async def agent_chat(request: Request, agent_id: str, req: AgentChatRequest, db: AsyncSession = Depends(get_db)):
     # Strict agent lookup & organization validation
-    agent_stmt = select(Agent).where(Agent.id == agent_id)
-    agent_res = await db.execute(agent_stmt)
-    agent = agent_res.scalar_one_or_none()
+    agent = await lookup_agent_public(db, agent_id)
     if not agent:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -323,8 +322,8 @@ async def agent_chat(request: Request, agent_id: str, req: AgentChatRequest, db:
         )
 
     # Security Control (C8): Reject chat for non-ACTIVE agents
-    if agent.status != AgentStatus.ACTIVE:
-        status_val = agent.status.value if hasattr(agent.status, "value") else str(agent.status)
+    status_val = agent.status.value if hasattr(agent.status, "value") else str(agent.status)
+    if status_val != AgentStatus.ACTIVE.value:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Agent '{agent_id}' is not active (status: {status_val})."
@@ -546,15 +545,13 @@ async def agent_chat(request: Request, agent_id: str, req: AgentChatRequest, db:
 @limiter.limit("30/minute")
 async def agent_chat_stream(request: Request, agent_id: str, req: AgentChatRequest, db: AsyncSession = Depends(get_db)):
     """Server-Sent Events streaming guest chat endpoint with persistence and token streaming."""
-    agent_stmt = select(Agent).where(Agent.id == agent_id)
-    agent_res = await db.execute(agent_stmt)
-    agent = agent_res.scalar_one_or_none()
+    agent = await lookup_agent_public(db, agent_id)
     if not agent:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Agent '{agent_id}' not found.")
 
     # Security Control (C8): Reject chat for non-ACTIVE agents
-    if agent.status != AgentStatus.ACTIVE:
-        status_val = agent.status.value if hasattr(agent.status, "value") else str(agent.status)
+    status_val = agent.status.value if hasattr(agent.status, "value") else str(agent.status)
+    if status_val != AgentStatus.ACTIVE.value:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Agent '{agent_id}' is not active (status: {status_val})."

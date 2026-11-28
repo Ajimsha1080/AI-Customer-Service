@@ -19,6 +19,7 @@ from services.operations.feature_flags import feature_flags
 from services.resilience.tenant_limiter import enforce_tenant_fair_use_quota, tenant_limiter
 from services.integrations.voice_pipeline import voice_pipeline
 from services.database.session import get_db, set_tenant_context
+from services.database.rls_bootstrap import lookup_api_key_by_hash, lookup_agent_public
 from services.database.models import VoiceSession, Agent, AgentStatus, ApiKey
 
 router = APIRouter(prefix="/api/v1/voice", tags=["Data Plane - Voice Gateway"])
@@ -62,10 +63,8 @@ async def get_tts_principal_and_org(
     api_key_header = request.headers.get("x-api-key") or request.headers.get("X-API-Key")
     if api_key_header:
         key_hash = hashlib.sha256(api_key_header.strip().encode("utf-8")).hexdigest()
-        stmt_key = select(ApiKey).where(ApiKey.key_hash == key_hash, ApiKey.is_active == True)
-        res_key = await db.execute(stmt_key)
-        api_key_row = res_key.scalar_one_or_none()
-        if not api_key_row:
+        api_key_row = await lookup_api_key_by_hash(db, key_hash)
+        if not api_key_row or not api_key_row.is_active:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key.")
         return api_key_row.organization_id
 
@@ -213,16 +212,14 @@ async def record_voice_session(
     db: AsyncSession = Depends(get_db)
 ):
     # Security Control (C8): Lookup agent and derive tenant/property server-side
-    agent_stmt = select(Agent).where(Agent.id == req.agent_id)
-    agent_res = await db.execute(agent_stmt)
-    agent = agent_res.scalar_one_or_none()
+    agent = await lookup_agent_public(db, req.agent_id)
     if not agent:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Agent '{req.agent_id}' not found."
         )
-    if agent.status != AgentStatus.ACTIVE:
-        status_val = agent.status.value if hasattr(agent.status, "value") else str(agent.status)
+    status_val = agent.status.value if hasattr(agent.status, "value") else str(agent.status)
+    if status_val != AgentStatus.ACTIVE.value:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Agent '{req.agent_id}' is not active (status: {status_val})."

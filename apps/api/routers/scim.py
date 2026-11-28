@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.database.session import get_db, set_tenant_context
+from services.database.rls_bootstrap import lookup_scim_tokens
 from services.database.models import User, Organization, UserRole, SCIMToken, UserSession
 from services.database.audit import record_audit_log_async
 from apps.api.auth import (
@@ -40,22 +41,19 @@ async def get_scim_org(
             detail="SCIM Bearer token required."
         )
 
-    matched_token: Optional[SCIMToken] = None
+    matched_token = None
     # Fast lookup for structured token: scim_{token_id}_{secret}
     parts = token_str.split("_")
     if len(parts) >= 3 and parts[0] == "scim":
         token_id = parts[1]
-        stmt = select(SCIMToken).where(SCIMToken.id == token_id)
-        res = await db.execute(stmt)
-        candidate = res.scalar_one_or_none()
-        if candidate and verify_password(token_str, candidate.token_hash):
-            matched_token = candidate
+        for candidate in await lookup_scim_tokens(db, token_id=token_id):
+            if verify_password(token_str, candidate.token_hash):
+                matched_token = candidate
+                break
 
     # Fallback lookup across unrevoked tokens
     if not matched_token:
-        stmt_all = select(SCIMToken).where(SCIMToken.is_revoked == False)
-        res_all = await db.execute(stmt_all)
-        for candidate in res_all.scalars().all():
+        for candidate in await lookup_scim_tokens(db):
             if verify_password(token_str, candidate.token_hash):
                 matched_token = candidate
                 break
