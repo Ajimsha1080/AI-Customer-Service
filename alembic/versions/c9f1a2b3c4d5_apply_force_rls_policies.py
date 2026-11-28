@@ -19,10 +19,20 @@ def upgrade() -> None:
     bind = op.get_bind()
     dialect_name = bind.dialect.name
     if dialect_name == "postgresql":
+        existing_tables = set(sa.inspect(bind).get_table_names())
         sql = generate_rls_sql()
         for stmt in sql.split(";"):
             stmt_clean = stmt.strip()
-            if stmt_clean:
+            if not stmt_clean:
+                continue
+            # Skip tables created in later migrations (handled by f2b3c4d5e6f7)
+            skip = False
+            for tbl_candidate in ("user_sessions", "custom_roles", "api_keys", "webhook_subscriptions",
+                                  "webhook_delivery_logs", "sso_configs", "scim_tokens", "whatsapp_channel_mappings"):
+                if tbl_candidate not in existing_tables and tbl_candidate in stmt_clean:
+                    skip = True
+                    break
+            if not skip:
                 op.execute(sa.text(stmt_clean))
 
 def downgrade() -> None:
