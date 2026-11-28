@@ -87,7 +87,8 @@ async def takeover_conversation(
             "status": "HUMAN_STAFF_TAKEN_OVER"
         },
         organization_id=conv.organization_id,
-        property_id=conv.property_id
+        property_id=conv.property_id,
+        conversation_id=conversation_id
     )
 
     return {
@@ -163,7 +164,8 @@ async def send_staff_message(
             "content": msg.content
         },
         organization_id=conv.organization_id,
-        property_id=conv.property_id
+        property_id=conv.property_id,
+        conversation_id=conversation_id
     )
 
     return {

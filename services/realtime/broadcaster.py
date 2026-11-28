@@ -175,9 +175,10 @@ class MultiTenantRealtimeHub:
         data: Dict[str, Any],
         organization_id: Optional[str] = None,
         property_id: Optional[str] = None,
+        conversation_id: Optional[str] = None,
         is_platform: bool = False
     ) -> str:
-        """Publishes an event to tenant-scoped channels and platform superadmin stream."""
+        """Publishes an event to tenant-scoped channels, guest conversation channel, and platform stream."""
         async with self._lock:
             self._seq += 1
             event_id = f"evt_{int(time.time()*1000)}_{self._seq}"
@@ -188,6 +189,7 @@ class MultiTenantRealtimeHub:
             "replica_id": self.replica_id,
             "organization_id": organization_id,
             "property_id": property_id,
+            "conversation_id": conversation_id,
             "data": data,
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
@@ -201,6 +203,9 @@ class MultiTenantRealtimeHub:
             if property_id:
                 target_channels.append(f"org:{organization_id}:prop:{property_id}")
             target_channels.append("platform")
+
+        if conversation_id:
+            target_channels.append(f"conv:{conversation_id}")
 
         if not target_channels:
             target_channels.append("general")
