@@ -534,19 +534,67 @@ async def resolve_platform_incident(
     return inc
 
 
+def _mask_secret(val: Optional[str]) -> str:
+    if not val:
+        return "Not Configured"
+    if len(val) <= 8:
+        return "•" * len(val)
+    return f"{val[:3]}{'•' * (len(val) - 7)}{val[-4:]}"
+
+
+class PlatformSettingsUpdateRequest(BaseModel):
+    sarvam_api_key: Optional[str] = None
+    openai_api_key: Optional[str] = None
+    anthropic_api_key: Optional[str] = None
+
+
 @router.get("/settings")
 async def get_platform_infrastructure_settings(
     current_user: User = Depends(get_super_admin_user)
 ):
     """Returns masked infrastructure secrets for super admins only."""
-    def _mask_secret(val: Optional[str]) -> str:
-        if not val:
-            return "Not Configured"
-        if len(val) <= 8:
-            return "•" * len(val)
-        return f"{val[:3]}{'•' * (len(val) - 7)}{val[-4:]}"
+    return {
+        "sarvam_api_key_configured": bool(settings.SARVAM_API_KEY),
+        "sarvam_api_key_masked": _mask_secret(settings.SARVAM_API_KEY),
+        "openai_api_key_configured": bool(settings.OPENAI_API_KEY),
+        "openai_api_key_masked": _mask_secret(settings.OPENAI_API_KEY),
+        "anthropic_api_key_configured": bool(settings.ANTHROPIC_API_KEY),
+        "anthropic_api_key_masked": _mask_secret(settings.ANTHROPIC_API_KEY),
+    }
+
+
+@router.put("/settings")
+async def update_platform_infrastructure_settings(
+    req: PlatformSettingsUpdateRequest,
+    current_user: User = Depends(get_super_admin_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """Updates platform provider keys (super-admin only) and returns masked values."""
+    updated_fields = []
+    if req.sarvam_api_key and req.sarvam_api_key.strip():
+        settings.SARVAM_API_KEY = req.sarvam_api_key.strip()
+        updated_fields.append("sarvam_api_key")
+    if req.openai_api_key and req.openai_api_key.strip():
+        settings.OPENAI_API_KEY = req.openai_api_key.strip()
+        updated_fields.append("openai_api_key")
+    if req.anthropic_api_key and req.anthropic_api_key.strip():
+        settings.ANTHROPIC_API_KEY = req.anthropic_api_key.strip()
+        updated_fields.append("anthropic_api_key")
+
+    if updated_fields:
+        await record_audit_log_async(
+            org_id=current_user.organization_id or "org_platform",
+            user_id=current_user.id,
+            action="PLATFORM_SETTINGS_UPDATED",
+            target_type="platform_settings",
+            target_id="infrastructure_keys",
+            details={"updated_fields": updated_fields},
+            db=db,
+        )
 
     return {
+        "status": "updated",
+        "updated_fields": updated_fields,
         "sarvam_api_key_configured": bool(settings.SARVAM_API_KEY),
         "sarvam_api_key_masked": _mask_secret(settings.SARVAM_API_KEY),
         "openai_api_key_configured": bool(settings.OPENAI_API_KEY),

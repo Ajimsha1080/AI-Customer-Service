@@ -76,3 +76,22 @@ async def test_c1_platform_settings_auth_and_masking():
         for k, v in data.items():
             if "masked" in k:
                 assert "sk_hfcj1u2e_ZWj7CUgfsUhYTdOs7oHL22My" not in str(v)
+
+        # 4. PUT /api/v1/platform/settings -> 403 for tenant admin, 200 masked for super-admin
+        put_admin = await client.put(
+            "/api/v1/platform/settings",
+            json={"sarvam_api_key": "sk_test_new_sarvam_key_9999"},
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        assert put_admin.status_code == 403
+
+        put_super = await client.put(
+            "/api/v1/platform/settings",
+            json={"sarvam_api_key": "sk_test_new_sarvam_key_9999"},
+            headers={"Authorization": f"Bearer {super_token}"},
+        )
+        assert put_super.status_code == 200
+        put_data = put_super.json()
+        assert "sarvam_api_key" in put_data["updated_fields"]
+        assert "sk_test_new_sarvam_key_9999" not in str(put_data)
+        assert put_data["sarvam_api_key_masked"].endswith("9999")
