@@ -24,8 +24,9 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
-# Use sync URL for alembic migrations (convert async driver prefixes if present)
-sync_db_url = settings.DATABASE_URL.replace("+asyncpg", "").replace("+aiosqlite", "")
+# Use MIGRATION_DATABASE_URL (owner role) for alembic migrations, falling back to DATABASE_URL
+raw_db_url = os.getenv("MIGRATION_DATABASE_URL") or getattr(settings, "MIGRATION_DATABASE_URL", None) or settings.DATABASE_URL
+sync_db_url = raw_db_url.replace("+asyncpg", "").replace("+aiosqlite", "")
 if "sqlite" in sync_db_url and not sync_db_url.startswith("sqlite:///"):
     sync_db_url = "sqlite:///./dev_hospitality.db"
 config.set_main_option("sqlalchemy.url", sync_db_url)
