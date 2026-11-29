@@ -445,6 +445,8 @@ async def override_organization_plan(
     from services.database.models import Subscription
     from services.database.audit import record_audit_log_async
 
+    await set_tenant_context(db, org_id)
+
     stmt = select(Subscription).where(Subscription.organization_id == org_id)
     res = await db.execute(stmt)
     sub = res.scalar_one_or_none()

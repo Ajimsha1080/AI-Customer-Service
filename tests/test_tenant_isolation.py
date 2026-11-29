@@ -2,10 +2,23 @@ import pytest
 import asyncio
 from services.rag.vector_store import PostgresPgVectorStore
 from services.agent_runtime.tools import HospitalityToolRegistry
+from services.database.session import AsyncSessionLocal, set_tenant_context
+from services.database.models import Organization, Property
 
 @pytest.mark.asyncio
 async def test_organization_vector_isolation():
     """Proves Organization A cannot retrieve Organization B vector documents."""
+    async with AsyncSessionLocal() as session:
+        for oid, pid in [("org_A", "prop_A1"), ("org_B", "prop_B1")]:
+            await set_tenant_context(session, oid)
+            if not await session.get(Organization, oid):
+                session.add(Organization(id=oid, name=f"Name {oid}", slug=oid))
+                await session.flush()
+            if not await session.get(Property, pid):
+                session.add(Property(id=pid, organization_id=oid, name=f"Prop {pid}"))
+                await session.flush()
+        await session.commit()
+
     store = PostgresPgVectorStore()
 
     # Add Org A Document

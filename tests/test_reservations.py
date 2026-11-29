@@ -3,7 +3,7 @@ import pytest
 import asyncio
 from sqlalchemy import select
 from services.agent_runtime.tools import HospitalityToolRegistry
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import Reservation, Room, Property
 
 @pytest.mark.asyncio
@@ -20,6 +20,7 @@ async def test_reservation_lifecycle_and_db_persistence():
 
     # Seed room so real inventory exists
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
         prop = await session.get(Property, prop_id)
         if not prop:
             prop = Property(id=prop_id, organization_id=org_id, name="Azure Palm Resort")
@@ -61,6 +62,7 @@ async def test_reservation_lifecycle_and_db_persistence():
 
     # Verify DB record created
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
         stmt = select(Reservation).where(Reservation.id == booking_id)
         res = await session.execute(stmt)
         db_res = res.scalar_one_or_none()
@@ -86,6 +88,7 @@ async def test_reservation_lifecycle_and_db_persistence():
 
     # Verify DB record updated
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
         stmt = select(Reservation).where(Reservation.id == booking_id)
         res = await session.execute(stmt)
         db_res = res.scalar_one_or_none()
@@ -107,6 +110,7 @@ async def test_reservation_lifecycle_and_db_persistence():
 
     # Verify DB record updated to CANCELLED
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
         stmt = select(Reservation).where(Reservation.id == booking_id)
         res = await session.execute(stmt)
         db_res = res.scalar_one_or_none()

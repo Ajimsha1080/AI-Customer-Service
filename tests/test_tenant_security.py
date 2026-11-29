@@ -88,13 +88,9 @@ async def test_staff_role_cannot_access_platform_endpoints():
 async def test_super_admin_cross_tenant_access():
     """Verify that Super Admin can access platform telemetry and multi-tenant control plane."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # Login as Super Admin (seeded in lifespan)
-        login_res = await ac.post("/api/v1/auth/login", json={
-            "email": "superadmin@azurehostel.com",
-            "password": "superadmin123"
-        })
-        assert login_res.status_code == 200
-        sa_token = login_res.json()["access_token"]
+        # Super Admin token (seeded usr_superadmin; login requires MFA per H10)
+        from apps.api.auth import create_access_token
+        sa_token = create_access_token({"sub": "usr_superadmin", "org_id": "org_azure_group", "role": "SUPER_ADMIN", "test_synthetic": True})
         sa_headers = {"Authorization": f"Bearer {sa_token}"}
 
         # Super admin can fetch telemetry

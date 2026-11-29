@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from apps.api.main import app
 from apps.api.auth import create_access_token
 from services.database.models import User, UserRole, Organization, Subscription, Invitation
+from services.database.session import set_tenant_context
 from services.billing.entitlements import entitlements_service
 
 client = TestClient(app)
@@ -22,6 +23,7 @@ def _get_owner_headers():
 async def test_unified_entitlements_and_feature_gating(db_session):
     """F6.1 Unified entitlements service: feature gates (SSO, BYOK, Voice) and plan tiers."""
     org_id = f"org_ent_{uuid.uuid4().hex[:6]}"
+    await set_tenant_context(db_session, org_id)
     org = Organization(id=org_id, name="Entitlement Org", slug=f"ent-{uuid.uuid4().hex[:4]}")
     db_session.add(org)
 
@@ -39,6 +41,7 @@ async def test_unified_entitlements_and_feature_gating(db_session):
     assert await entitlements_service.can_access_feature(org_id, "sso_saml", db=db_session) is False
 
     # 2. Upgrade to ENTERPRISE: Voice, SSO SAML, and BYOK enabled
+    await set_tenant_context(db_session, org_id)
     sub_starter.plan_name = "ENTERPRISE"
     await db_session.commit()
 
@@ -51,6 +54,7 @@ async def test_unified_entitlements_and_feature_gating(db_session):
 async def test_seat_based_licensing_and_seat_reclaim(db_session):
     """F6.2 Seat licensing: max seat enforcement across active users + pending invites, and seat reclaim."""
     org_id = f"org_seats_{uuid.uuid4().hex[:6]}"
+    await set_tenant_context(db_session, org_id)
     org = Organization(id=org_id, name="Seat Org", slug=f"seat-{uuid.uuid4().hex[:4]}")
     db_session.add(org)
 
@@ -101,6 +105,7 @@ async def test_seat_based_licensing_and_seat_reclaim(db_session):
     assert max_s2 == 2
 
     # Seat Reclaim: Revoke/delete pending invitation -> seat freed immediately
+    await set_tenant_context(db_session, org_id)
     await db_session.delete(inv)
     await db_session.commit()
 

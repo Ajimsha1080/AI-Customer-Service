@@ -1,4 +1,5 @@
 import pytest
+import uuid
 from httpx import AsyncClient, ASGITransport
 from apps.api.main import app
 from services.database.models import User, Organization, UserRole
@@ -16,18 +17,21 @@ async def test_h1_ip_allowlist_trusted_proxy_and_spoof_prevention(prepare_db):
     - Legitimate request from allowlisted IP '198.51.100.5' succeeds (200).
     - 'testclient' and 'localhost' have no special bypass in is_ip_allowed.
     """
+    uid = uuid.uuid4().hex[:8]
+    org_id = f"org_h1_{uid}"
+    user_id = f"usr_h1_{uid}"
     async with AsyncSessionLocal() as db:
-        await set_tenant_context(db, "org_h1_test")
+        await set_tenant_context(db, org_id)
         test_org = Organization(
-            id="org_h1_test",
+            id=org_id,
             name="H1 IP Test Corp",
-            slug="h1-ip-test-corp",
+            slug=f"h1-ip-test-{uid}",
             ip_allowlist="198.51.100.5, 203.0.113.0/24"
         )
         test_user = User(
-            id="usr_h1_test",
-            organization_id="org_h1_test",
-            email="h1_user@testcorp.com",
+            id=user_id,
+            organization_id=org_id,
+            email=f"h1_user_{uid}@testcorp.com",
             full_name="H1 User",
             hashed_password=hash_password("StrongPassword123!"),
             role=UserRole.ADMIN,
@@ -37,8 +41,8 @@ async def test_h1_ip_allowlist_trusted_proxy_and_spoof_prevention(prepare_db):
         await db.commit()
 
     token = create_access_token({
-        "sub": "usr_h1_test",
-        "org_id": "org_h1_test",
+        "sub": user_id,
+        "org_id": org_id,
         "role": "ADMIN"
     })
 

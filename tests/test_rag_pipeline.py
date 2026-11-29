@@ -1,12 +1,23 @@
 import pytest
 import asyncio
 from services.rag.pipeline import RAGPipeline
+from services.database.session import AsyncSessionLocal, set_tenant_context
+from services.database.models import Organization, Property
 
 @pytest.mark.asyncio
 async def test_rag_pipeline_ingest_and_delete():
     pipeline = RAGPipeline()
     org_id = "org_test_group"
     prop_id = "prop_test_hostel"
+
+    async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
+        if not await session.get(Organization, org_id):
+            session.add(Organization(id=org_id, name="Test Group", slug=org_id))
+            await session.flush()
+        if not await session.get(Property, prop_id):
+            session.add(Property(id=prop_id, organization_id=org_id, name="Test Hostel"))
+        await session.commit()
 
     # Ingest test document
     result = await pipeline.ingest_document(

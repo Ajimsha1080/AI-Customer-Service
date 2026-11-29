@@ -148,6 +148,7 @@ async def verify_audit_log_chain(org_id: str, db: AsyncSession) -> Tuple[bool, i
     Alerts critically on broken links or tampered entries.
     Returns (is_valid, verified_count, error_reason).
     """
+    await set_tenant_context(db, org_id)
     stmt = (
         select(AuditLog)
         .where(AuditLog.organization_id == org_id)

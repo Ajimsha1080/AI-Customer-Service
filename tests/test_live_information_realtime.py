@@ -12,7 +12,7 @@ async def test_active_notice_retrieval_and_filtering():
         tool_args={},
         organization_id="org_azure_group",
         property_id="prop_azure_palm_resort",
-        enabled_tools=[]
+        enabled_tools=["get_notices"]
     )
     assert res["success"] is True
     notices_data = res["result"]
@@ -32,7 +32,7 @@ async def test_live_food_menu_realtime_retrieval():
         tool_args={"meal_type": "Dinner"},
         organization_id="org_azure_group",
         property_id="prop_azure_palm_resort",
-        enabled_tools=[]
+        enabled_tools=["get_food_menu"]
     )
     assert res["success"] is True
     menu_result = res["result"]
@@ -49,7 +49,7 @@ async def test_live_facility_status_retrieval():
         tool_args={"facility_name": "Gym"},
         organization_id="org_azure_group",
         property_id="prop_azure_palm_resort",
-        enabled_tools=[]
+        enabled_tools=["get_facility_status"]
     )
     assert res["success"] is True
     fac_result = res["result"]

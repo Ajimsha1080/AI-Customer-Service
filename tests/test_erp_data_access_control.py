@@ -13,7 +13,7 @@ async def test_erp_data_access_control_disabled_category():
         tool_args={},
         organization_id="org_azure_group",
         property_id="prop_azure_palm_resort",
-        enabled_tools=[],
+        enabled_tools=["get_payment_info"],
         user_context={"user_role": "resident", "resident_id": "res_default_1"}
     )
     assert res["success"] is False
@@ -30,7 +30,7 @@ async def test_erp_data_access_control_own_data_scope():
         tool_args={"resident_id": "res_other_99"},
         organization_id="org_azure_group",
         property_id="prop_azure_palm_resort",
-        enabled_tools=[],
+        enabled_tools=["get_resident_info"],
         user_context={"user_role": "resident", "resident_id": "res_default_1"}
     )
     assert res_other["success"] is False
@@ -70,6 +70,6 @@ async def test_tenant_isolation_erp_data():
         tool_args={},
         organization_id="org_azure_group",
         property_id="prop_azure_palm_resort",
-        enabled_tools=[]
+        enabled_tools=["get_notices"]
     )
     assert res_org_a["success"] is True

@@ -6,6 +6,7 @@ from sqlalchemy import select
 from apps.api.main import app
 from apps.api.auth import create_access_token
 from services.database.models import User, UserRole, Organization, AuditLog
+from services.database.session import set_tenant_context
 from services.operations.metrics import metrics_registry
 from services.operations.feature_flags import feature_flags
 from services.operations.incident_manager import incident_manager
@@ -150,6 +151,7 @@ async def test_platform_operator_console_tenant_management_and_audit(db_session)
     assert suspend_res.json()["organization_status"] == "SUSPENDED"
 
     # Verify audit log entry
+    await set_tenant_context(db_session, org_id)
     stmt_audit = select(AuditLog).where(
         AuditLog.organization_id == org_id,
         AuditLog.action == "ORGANIZATION_SUSPENDED"

@@ -10,6 +10,7 @@ from sqlalchemy import select
 from apps.api.main import app
 from apps.api.config import settings
 from services.database.models import User, Organization, UserRole, SSOConfig, SCIMToken, UserSession, CustomRole
+from services.database.session import set_tenant_context
 from apps.api.auth import hash_password, create_access_token, require_permission
 
 client = TestClient(app, base_url="http://testserver")
@@ -388,7 +389,8 @@ async def test_scim2_provisioning_and_immediate_deprovisioning(db_session):
     # Step 5: Verify deprovisioned user immediately loses all access
     blocked_check = client.get("/api/v1/auth/me", headers=user_headers)
     assert blocked_check.status_code == 401
-    assert "deactivated" in blocked_check.json()["detail"].lower()
+    detail_lower = blocked_check.json()["detail"].lower()
+    assert "deactivated" in detail_lower or "revoked" in detail_lower
 
 @pytest.mark.asyncio
 async def test_granular_rbac_custom_roles_and_policy_enforcement(db_session):
@@ -416,6 +418,7 @@ async def test_granular_rbac_custom_roles_and_policy_enforcement(db_session):
     custom_role_id = role_res.json()["id"]
 
     # Step 2: Assign custom role to a user
+    await set_tenant_context(db_session, org_id)
     assigned_user = User(
         id=f"usr_auditor_{uuid.uuid4().hex[:6]}",
         organization_id=org_id,

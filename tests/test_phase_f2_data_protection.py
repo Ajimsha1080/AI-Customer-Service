@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 from apps.api.main import app
 from apps.api.config import settings
 from services.database.models import User, Organization, UserRole, Conversation, Message, AuditLog
+from services.database.session import set_tenant_context
 from apps.api.auth import create_access_token
 from services.security.encryption import encryption_service
 from services.security.pii_masker import pii_engine
@@ -118,6 +119,7 @@ def test_tenant_data_residency_boundary_enforcement():
 async def test_retention_purger_job_and_legal_hold(db_session):
     """F2.4 Scheduled retention purge, deleted records, legal hold protection, and cryptographic erasure proof."""
     org_id = f"org_ret_{uuid.uuid4().hex[:8]}"
+    await set_tenant_context(db_session, org_id)
     org = Organization(id=org_id, name="Retention Org", slug=f"ret-{uuid.uuid4().hex[:6]}")
     db_session.add(org)
     await db_session.flush()
@@ -156,6 +158,7 @@ async def test_retention_purger_job_and_legal_hold(db_session):
     assert skipped_res["reason"] == "LEGAL_HOLD_ACTIVE"
 
     # Verify conversation still exists
+    await set_tenant_context(db_session, org_id)
     stmt_check = select(Conversation).where(Conversation.id == old_conv.id)
     res_check = await db_session.execute(stmt_check)
     assert res_check.scalar_one_or_none() is not None
@@ -197,6 +200,7 @@ async def test_immutable_hash_chained_audit_log_and_tamper_detection(db_session)
     assert err is None
 
     # Simulate malicious DB tampering: alter action in entry 2
+    await set_tenant_context(db_session, org_id)
     stmt_tamper = update(AuditLog).where(AuditLog.id == e2.id).values(action="TAMPERED_ACTION")
     await db_session.execute(stmt_tamper)
     await db_session.commit()
@@ -236,6 +240,7 @@ async def test_gdpr_dsar_export_erasure_consent_and_siem(db_session):
     assert len(sub_res.json()["subprocessors"]) >= 4
 
     # 3. Create guest conversation
+    await set_tenant_context(db_session, org_id)
     conv = Conversation(
         id=f"conv_gdpr_{uuid.uuid4().hex[:6]}",
         organization_id=org_id,
@@ -247,6 +252,7 @@ async def test_gdpr_dsar_export_erasure_consent_and_siem(db_session):
     db_session.add(conv)
     await db_session.commit()
 
+    await set_tenant_context(db_session, org_id)
     msg = Message(
         id=f"msg_gdpr_{uuid.uuid4().hex[:6]}",
         conversation_id=conv.id,

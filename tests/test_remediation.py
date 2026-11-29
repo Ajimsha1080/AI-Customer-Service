@@ -3,6 +3,7 @@ import base64
 import time
 from httpx import AsyncClient, ASGITransport
 from apps.api.main import app
+from apps.api.auth import create_guest_session_token
 
 @pytest.mark.asyncio
 async def test_long_org_name_registration_no_truncation_crash():
@@ -26,24 +27,31 @@ async def test_long_org_name_registration_no_truncation_crash():
 
 @pytest.mark.asyncio
 async def test_guest_chat_mismatched_org_id_rejected():
-    """Verify /agents/{agent_id}/chat rejects requests where caller passes mismatched organization_id."""
+    """Verify /agents/{agent_id}/chat ignores spoofed client organization_id and derives org server-side (C8)."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         mismatched_chat_res = await client.post("/api/v1/agents/agt_hostel_01/chat", json={
             "organization_id": "org_spoofed_victim_tenant",
             "property_id": "prop_azure_palm_resort",
             "message": "Hello Concierge"
         })
-        assert mismatched_chat_res.status_code == 400
-        assert "Mismatched organization_id" in mismatched_chat_res.json()["detail"]
+        assert mismatched_chat_res.status_code == 200
+        data = mismatched_chat_res.json()
+        assert data.get("guest_token") is not None
+
 
 @pytest.mark.asyncio
 async def test_voice_tts_gtts_generation():
     """Verify TTS endpoint generates real spoken audio (base64 audio/mp3) via gTTS."""
+    guest_token = create_guest_session_token(conversation_id="conv_tts_remed", organization_id="org_azure_group")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        tts_res = await client.post("/api/v1/voice/tts", json={
-            "text": "Welcome to Azure Palm Resort! Dinner is served at 8 PM.",
-            "language": "English"
-        })
+        tts_res = await client.post(
+            "/api/v1/voice/tts",
+            headers={"Authorization": f"Bearer {guest_token}"},
+            json={
+                "text": "Welcome to Azure Palm Resort! Dinner is served at 8 PM.",
+                "language": "English"
+            },
+        )
         assert tts_res.status_code == 200
         data = tts_res.json()
         assert "audio_base64" in data

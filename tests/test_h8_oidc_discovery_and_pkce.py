@@ -163,9 +163,10 @@ async def test_h8_callback_pkce_code_exchange(db_session):
 
         # Mock token endpoint exchange and jwks fetch
         now = int(time.time())
+        oidc_email = f"concierge_{uuid.uuid4().hex[:8]}@hotel.com"
         id_token_claims = {
-            "sub": "sso_user_456",
-            "email": "concierge@hotel.com",
+            "sub": f"sso_user_{uuid.uuid4().hex[:8]}",
+            "email": oidc_email,
             "name": "Concierge Staff",
             "aud": "hotel_client_1",
             "iss": "https://idp.example.com",
@@ -194,7 +195,7 @@ async def test_h8_callback_pkce_code_exchange(db_session):
 
             assert callback_resp.status_code == 200, callback_resp.text
             data = callback_resp.json()
-            assert data["user"]["email"] == "concierge@hotel.com"
+            assert data["user"]["email"] == oidc_email
 
             # Assert code_verifier was passed into code exchange
             mock_exchange.assert_called_once()

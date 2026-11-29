@@ -6,6 +6,7 @@ from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.database.models import Subscription, User, Invitation, Property, Agent, Document
+from services.database.session import set_tenant_context
 
 logger = logging.getLogger("hospitality_agent_cloud.billing.entitlements")
 
@@ -103,6 +104,7 @@ class EntitlementsService:
     Dunning Grace Periods, and Spend Alerts.
     """
     async def get_tenant_plan_details(self, org_id: str, db: AsyncSession) -> Dict[str, Any]:
+        await set_tenant_context(db, org_id)
         stmt = select(Subscription).where(Subscription.organization_id == org_id)
         res = await db.execute(stmt)
         sub = res.scalar_one_or_none()

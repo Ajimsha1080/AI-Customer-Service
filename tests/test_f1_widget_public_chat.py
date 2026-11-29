@@ -16,29 +16,34 @@ async def test_public_agent_endpoint_and_chat_flow(prepare_db):
     5. Second turn with conversation_id and guest_token continues in the same conversation.
     6. Chat to non-ACTIVE agent returns 400.
     """
+    uid = uuid.uuid4().hex[:8]
+    org_id = f"org_f1_{uid}"
+    prop_id = f"prop_f1_{uid}"
+    active_agent_id = f"agt_f1_active_{uid}"
+    inactive_agent_id = f"agt_f1_inactive_{uid}"
     async with AsyncSessionLocal() as db:
-        await set_tenant_context(db, "org_f1_test")
-        test_org = Organization(id="org_f1_test", name="F1 Test Org", slug="f1-test-org")
-        test_prop = Property(id="prop_f1_test", organization_id="org_f1_test", name="F1 Test Prop")
+        await set_tenant_context(db, org_id)
+        test_org = Organization(id=org_id, name="F1 Test Org", slug=f"f1-test-{uid}")
+        test_prop = Property(id=prop_id, organization_id=org_id, name="F1 Test Prop")
         active_agent = Agent(
-            id="agt_f1_active",
-            organization_id="org_f1_test",
-            property_id="prop_f1_test",
+            id=active_agent_id,
+            organization_id=org_id,
+            property_id=prop_id,
             name="Seaside Concierge",
             agent_type="CONCIERGE",
             status=AgentStatus.ACTIVE
         )
         active_cfg = AgentConfig(
-            id="cfg_agt_f1_active",
-            agent_id="agt_f1_active",
+            id=f"cfg_{active_agent_id}",
+            agent_id=active_agent_id,
             system_prompt="You are a helpful concierge assistant.",
             greeting="Welcome to Seaside Resort! How may I assist you?",
             model_name="sarvam-2b"
         )
         inactive_agent = Agent(
-            id="agt_f1_inactive",
-            organization_id="org_f1_test",
-            property_id="prop_f1_test",
+            id=inactive_agent_id,
+            organization_id=org_id,
+            property_id=prop_id,
             name="Disabled Concierge",
             agent_type="CONCIERGE",
             status=AgentStatus.DISABLED
@@ -49,17 +54,17 @@ async def test_public_agent_endpoint_and_chat_flow(prepare_db):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         # 1. Test public agent endpoint for active agent
-        resp = await client.get("/api/v1/public/agents/agt_f1_active")
+        resp = await client.get(f"/api/v1/public/agents/{active_agent_id}")
         assert resp.status_code == 200, resp.text
         data = resp.json()
-        assert data["id"] == "agt_f1_active"
+        assert data["id"] == active_agent_id
         assert data["display_name"] == "Seaside Concierge"
         assert "Welcome to Seaside Resort" in data["greeting"]
         assert "English" in data["languages"]
         assert data["branding"]["name"] == "Seaside Concierge"
 
         # 2. Test public agent endpoint for inactive agent and missing agent
-        resp_inactive = await client.get("/api/v1/public/agents/agt_f1_inactive")
+        resp_inactive = await client.get(f"/api/v1/public/agents/{inactive_agent_id}")
         assert resp_inactive.status_code == 404
 
         resp_missing = await client.get("/api/v1/public/agents/agt_non_existent")
@@ -68,7 +73,7 @@ async def test_public_agent_endpoint_and_chat_flow(prepare_db):
         # 3. Test chat endpoint without organization_id/property_id
         # Turn 1
         chat_turn_1 = await client.post(
-            "/api/v1/agents/agt_f1_active/chat",
+            f"/api/v1/agents/{active_agent_id}/chat",
             json={
                 "message": "Hi, what are your check-in timings?",
                 "channel": "web_widget"
@@ -84,7 +89,7 @@ async def test_public_agent_endpoint_and_chat_flow(prepare_db):
 
         # 4. Turn 2: Provide conversation_id and guest_token
         chat_turn_2 = await client.post(
-            "/api/v1/agents/agt_f1_active/chat",
+            f"/api/v1/agents/{active_agent_id}/chat",
             headers={"x-guest-token": guest_token},
             json={
                 "message": "And is breakfast included?",
@@ -100,7 +105,7 @@ async def test_public_agent_endpoint_and_chat_flow(prepare_db):
 
         # 5. Non-ACTIVE agent chat rejection
         chat_inactive = await client.post(
-            "/api/v1/agents/agt_f1_inactive/chat",
+            f"/api/v1/agents/{inactive_agent_id}/chat",
             json={
                 "message": "Hello",
                 "channel": "web_widget"

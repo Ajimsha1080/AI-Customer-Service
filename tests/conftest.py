@@ -159,8 +159,9 @@ async def prepare_db():
 
 @pytest_asyncio.fixture
 async def db_session():
-    """Provides an isolated database session for tests."""
+    """Provides an isolated database session for tests (bound to default test tenant)."""
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, "org_azure_group")
         yield session
         await session.rollback()
 

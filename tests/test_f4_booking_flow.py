@@ -197,8 +197,9 @@ async def test_f4_booking_success_and_email_dispatch():
     token = data["token"]
     headers = {"Authorization": f"Bearer {token}"}
 
-    check_in = (date.today() + timedelta(days=400)).isoformat()
-    check_out = (date.today() + timedelta(days=404)).isoformat()
+    offset = 400 + (uuid.uuid4().int % 1000) * 5
+    check_in = (date.today() + timedelta(days=offset)).isoformat()
+    check_out = (date.today() + timedelta(days=offset + 4)).isoformat()
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
