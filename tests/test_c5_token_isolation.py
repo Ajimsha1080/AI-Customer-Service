@@ -12,7 +12,7 @@ from apps.api.auth import (
     create_realtime_ticket_token,
     create_user_session
 )
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import User, UserSession, UserRole
 
 @pytest.mark.asyncio
@@ -65,6 +65,7 @@ async def test_c5_password_reset_single_use_and_session_revocation(prepare_db):
 
     # Create an active session for the user
     async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, "org_azure_group")
         sess_token = f"sess_active_token_{uuid.uuid4().hex}"
         await create_user_session(
             db=db,
@@ -98,6 +99,7 @@ async def test_c5_password_reset_single_use_and_session_revocation(prepare_db):
 
     # Verify that existing sessions were revoked
     async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, "org_azure_group")
         res_s = await db.execute(select(UserSession).where(UserSession.user_id == user_id))
         sessions = res_s.scalars().all()
         assert len(sessions) > 0

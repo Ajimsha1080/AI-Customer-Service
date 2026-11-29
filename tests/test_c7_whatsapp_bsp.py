@@ -8,7 +8,7 @@ from sqlalchemy import select
 from apps.api.main import app
 from apps.api.config import settings
 from services.integrations.whatsapp_bsp import WhatsAppBusinessService
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import WhatsAppChannelMapping, Agent, AgentStatus, ProcessedWebhookEvent
 
 @pytest.mark.asyncio
@@ -61,6 +61,7 @@ async def test_c7_whatsapp_channel_routing_and_deduplication(prepare_db):
 
     # Set up mapping for org_azure_group and agt_hostel_01
     async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, "org_azure_group")
         mapping = WhatsAppChannelMapping(
             id=f"map_{uuid.uuid4().hex[:8]}",
             phone_number_id=mapped_phone_id,
@@ -100,7 +101,7 @@ async def test_c7_whatsapp_channel_routing_and_deduplication(prepare_db):
             headers={"x-hub-signature-256": sig_unmapped, "Content-Type": "application/json"}
         )
         assert res_unmapped.status_code == 200
-        assert res_unmapped.json()["events_processed"] == 0
+        assert res_unmapped.json()["events_queued"] == 0
 
         # 2. Mapped phone_number_id -> PROCESSED (1 event processed)
         msg_id = f"wamid_{uuid.uuid4().hex}"
@@ -130,13 +131,13 @@ async def test_c7_whatsapp_channel_routing_and_deduplication(prepare_db):
             headers={"x-hub-signature-256": sig_mapped, "Content-Type": "application/json"}
         )
         assert res_mapped.status_code == 200
-        assert res_mapped.json()["events_processed"] == 1
+        assert res_mapped.json()["events_queued"] == 1
 
-        # 3. Duplicate message ID replay -> DEDUPLICATED (0 events processed)
+        # 3. Duplicate message ID replay -> DEDUPLICATED (0 events queued)
         res_dup = await client.post(
             "/api/v1/integrations/whatsapp/webhook",
             content=mapped_payload,
             headers={"x-hub-signature-256": sig_mapped, "Content-Type": "application/json"}
         )
         assert res_dup.status_code == 200
-        assert res_dup.json()["events_processed"] == 0
+        assert res_dup.json()["events_queued"] == 0

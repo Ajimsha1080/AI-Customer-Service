@@ -7,7 +7,7 @@ from sqlalchemy import select
 from apps.api.main import app
 from apps.api.auth import create_access_token
 from services.database.models import User, UserRole, Invitation, Organization
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 
 @pytest.mark.asyncio
 async def test_c3_invitation_escalation_rules(prepare_db):
@@ -16,6 +16,7 @@ async def test_c3_invitation_escalation_rules(prepare_db):
     
     # Setup test inviter admin
     async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, "org_azure_group")
         res_admin = await db.execute(select(User).where(User.id == "usr_inv_admin"))
         inv_admin = res_admin.scalar_one_or_none()
         if not inv_admin:
@@ -84,6 +85,7 @@ async def test_c3_invitation_escalation_rules(prepare_db):
 
     # 6. Test acceptance re-checks
     async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, "org_azure_group")
         # Create an illegal invitation with SUPER_ADMIN
         illegal_token = secrets.token_urlsafe(32)
         inv_illegal = Invitation(
@@ -127,6 +129,7 @@ async def test_c3_invitation_escalation_rules(prepare_db):
 
         # Demote the inviter to STAFF (now equal to STAFF invite)
         async with AsyncSessionLocal() as db:
+            await set_tenant_context(db, "org_azure_group")
             res_admin = await db.execute(select(User).where(User.id == "usr_inv_admin"))
             inv_admin = res_admin.scalar_one_or_none()
             inv_admin.role = UserRole.STAFF

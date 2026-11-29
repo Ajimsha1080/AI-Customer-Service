@@ -4,7 +4,7 @@ from sqlalchemy import select
 from apps.api.main import app
 from apps.api.auth import create_access_token
 from services.database.models import User, UserRole, AuditLog, Organization
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from apps.api.routers.organizations import ALLOWED_TENANT_ASSIGNABLE_ROLES
 
 @pytest.mark.asyncio
@@ -12,6 +12,7 @@ async def test_c2_role_escalation_rules(prepare_db):
     """Regression test for C2: privilege escalation protections in update_member_role."""
     transport = ASGITransport(app=app)
     async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, "org_azure_group")
         # Create an ADMIN user and a STAFF user in org_azure_group for testing
         res_admin = await db.execute(select(User).where(User.id == "usr_test_admin"))
         admin_user = res_admin.scalar_one_or_none()
@@ -107,6 +108,7 @@ async def test_c2_role_escalation_rules(prepare_db):
 
     # 7. Audit log exists for the role change
     async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, "org_azure_group")
         res_audit = await db.execute(
             select(AuditLog).where(
                 AuditLog.action == "MEMBER_ROLE_UPDATED",

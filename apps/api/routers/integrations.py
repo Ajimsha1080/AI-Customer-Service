@@ -464,6 +464,9 @@ async def live_updates_events_stream(
         except Exception:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid access token credentials.")
 
+        if caller_org_id:
+            await set_tenant_context(db, caller_org_id)
+
         # Check session revocation
         token_hash = _hash_token(token_to_check)
         stmt_sess = select(UserSession).where(UserSession.session_token_hash == token_hash)
@@ -471,6 +474,9 @@ async def live_updates_events_stream(
         user_sess = res_sess.scalar_one_or_none()
         if user_sess and user_sess.is_revoked:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has been revoked.")
+
+    if caller_org_id:
+        await set_tenant_context(db, caller_org_id)
 
     # Check user is active in DB
     stmt_u = select(User).where(User.id == authenticated_user_id)

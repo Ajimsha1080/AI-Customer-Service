@@ -9,7 +9,7 @@ from apps.api.auth import (
     create_user_session
 )
 from services.realtime.broadcaster import generate_realtime_ticket
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import User, UserRole, UserSession
 
 @pytest.mark.asyncio
@@ -22,8 +22,13 @@ async def test_c6_sse_authorization_and_scoping(prepare_db):
         "sub": user_id,
         "email": "demo@azurehostel.com",
         "role": UserRole.STAFF.value,
-        "org_id": "org_azure_group"
+        "org_id": "org_azure_group",
     })
+
+    async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, "org_azure_group")
+        await create_user_session(db, user_id, "org_azure_group", staff_token, ip_address="127.0.0.1", user_agent="pytest")
+        await db.commit()
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         # 1. Unauthenticated request with ?organization_id=org_azure_group -> MUST BE 401
@@ -88,6 +93,7 @@ async def test_c6_sse_deactivated_user_and_revoked_session(prepare_db):
     # Create user with revoked session
     unique_id = f"usr_test_{uuid.uuid4().hex[:6]}"
     async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, "org_azure_group")
         user = User(
             id=unique_id,
             organization_id="org_azure_group",

@@ -6,7 +6,7 @@ from typing import Dict, Any, List, Optional
 from datetime import datetime, date
 from sqlalchemy import select, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import (
     Property, Room, Facility, LiveUpdate, Reservation, Restaurant, Activity, Conversation, DataAccessPolicy, SupportTicket, Resident, RatePlan
 )
@@ -257,12 +257,16 @@ class HospitalityToolRegistry:
         ]
 
     @asynccontextmanager
-    async def _session_scope(self):
+    async def _session_scope(self, organization_id: Optional[str] = None):
         if self.db_session:
+            if organization_id:
+                await set_tenant_context(self.db_session, organization_id)
             yield self.db_session
         else:
             async with AsyncSessionLocal() as session:
                 try:
+                    if organization_id:
+                        await set_tenant_context(session, organization_id)
                     yield session
                     await session.commit()
                 except Exception:
@@ -275,7 +279,7 @@ class HospitalityToolRegistry:
         try:
             canonical_key = CATEGORY_ALIASES.get(category_key, category_key)
             keys_to_check = list(set([canonical_key, category_key]))
-            async with self._session_scope() as session:
+            async with self._session_scope(organization_id) as session:
                 stmt = select(DataAccessPolicy).where(
                     DataAccessPolicy.organization_id == organization_id,
                     DataAccessPolicy.category_key.in_(keys_to_check)
@@ -453,7 +457,7 @@ class HospitalityToolRegistry:
 
     async def tool_get_live_hostel_data(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
         data_type = args.get("data_type", "timings")
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(LiveUpdate).where(
                 LiveUpdate.organization_id == organization_id,
                 LiveUpdate.property_id == property_id,
@@ -472,7 +476,7 @@ class HospitalityToolRegistry:
 
     async def tool_get_resident_info(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
         resident_id = args.get("resident_id")
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(Resident).where(
                 Resident.organization_id == organization_id,
                 Resident.property_id == property_id
@@ -508,7 +512,7 @@ class HospitalityToolRegistry:
         category = args.get("category", "General Maintenance")
         desc = args.get("issue_description") or args.get("description") or "Issue reported by resident"
         summary = desc
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             ticket = SupportTicket(
                 id=ticket_id,
                 organization_id=organization_id,
@@ -537,7 +541,7 @@ class HospitalityToolRegistry:
         ticket_id = args.get("ticket_id")
         if not ticket_id:
             return {"status": "ERROR", "message": "ticket_id is required"}
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(SupportTicket).where(
                 SupportTicket.id == ticket_id,
                 SupportTicket.organization_id == organization_id,
@@ -563,7 +567,7 @@ class HospitalityToolRegistry:
         return await self.tool_get_request_status(args, organization_id, property_id)
 
     async def tool_get_notices(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(LiveUpdate).where(
                 LiveUpdate.organization_id == organization_id,
                 LiveUpdate.property_id == property_id,
@@ -588,7 +592,7 @@ class HospitalityToolRegistry:
         return await self.tool_get_notices(args, organization_id, property_id)
 
     async def tool_get_food_menu(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(Restaurant).where(
                 Restaurant.organization_id == organization_id,
                 Restaurant.property_id == property_id
@@ -618,7 +622,7 @@ class HospitalityToolRegistry:
         urgency = args.get("urgency", "HIGH")
         message = args.get("message", "Resident requested staff assistance.")
         ticket_id = f"ESC-{uuid.uuid4().hex[:6].upper()}"
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             ticket = SupportTicket(
                 id=ticket_id,
                 organization_id=organization_id,
@@ -651,7 +655,7 @@ class HospitalityToolRegistry:
         return f"Property knowledge for '{query}': Direct guest inquiries handled via active RAG index."
 
     async def tool_get_property_details(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(Property).where(
                 Property.id == property_id,
                 Property.organization_id == organization_id
@@ -675,7 +679,7 @@ class HospitalityToolRegistry:
 
     async def tool_get_room_details(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
         room_type = args.get("room_type", "")
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(Room).where(
                 Room.organization_id == organization_id,
                 Room.property_id == property_id
@@ -708,7 +712,7 @@ class HospitalityToolRegistry:
             from datetime import timedelta
             check_out_str = (today + timedelta(days=1)).isoformat()
 
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(Room).where(
                 Room.organization_id == organization_id,
                 Room.property_id == property_id,
@@ -754,7 +758,7 @@ class HospitalityToolRegistry:
 
     async def tool_get_current_room_price(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
         room_type = args.get("room_type", "")
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(Room).where(
                 Room.organization_id == organization_id,
                 Room.property_id == property_id
@@ -798,7 +802,7 @@ class HospitalityToolRegistry:
 
         try:
             async with acquire_distributed_lock(lock_key, ttl_seconds=10, acquire_timeout=2.0):
-                async with self._session_scope() as session:
+                async with self._session_scope(organization_id) as session:
                     stmt_rooms = select(Room).where(
                         Room.organization_id == organization_id,
                         Room.property_id == property_id,
@@ -898,7 +902,7 @@ class HospitalityToolRegistry:
         booking_id = args.get("booking_id")
         if not booking_id:
             return {"success": False, "error": "booking_id is required"}
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(Reservation).where(
                 Reservation.id == booking_id,
                 Reservation.organization_id == organization_id,
@@ -950,7 +954,7 @@ class HospitalityToolRegistry:
         booking_id = args.get("booking_id")
         if not booking_id:
             return {"success": False, "error": "booking_id is required"}
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(Reservation).where(
                 Reservation.id == booking_id,
                 Reservation.organization_id == organization_id,
@@ -973,7 +977,7 @@ class HospitalityToolRegistry:
 
     async def tool_get_facility_status(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
         facility_name = args.get("facility_name", "")
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(Facility).where(
                 Facility.organization_id == organization_id,
                 Facility.property_id == property_id
@@ -993,7 +997,7 @@ class HospitalityToolRegistry:
             return {"facility_name": facility_name or "Facility", "status": "UNKNOWN", "operating_hours": "N/A"}
 
     async def tool_get_today_activities(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(Activity).where(
                 Activity.organization_id == organization_id,
                 Activity.property_id == property_id
@@ -1014,7 +1018,7 @@ class HospitalityToolRegistry:
             }
 
     async def tool_get_restaurant_status(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(Restaurant).where(
                 Restaurant.organization_id == organization_id,
                 Restaurant.property_id == property_id
@@ -1039,7 +1043,7 @@ class HospitalityToolRegistry:
         }
 
     async def tool_get_current_property_updates(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(LiveUpdate).where(
                 LiveUpdate.organization_id == organization_id,
                 LiveUpdate.property_id == property_id,
@@ -1061,7 +1065,7 @@ class HospitalityToolRegistry:
 
     async def tool_get_weather(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
         import httpx
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             stmt = select(Property).where(
                 Property.id == property_id,
                 Property.organization_id == organization_id
@@ -1116,7 +1120,7 @@ class HospitalityToolRegistry:
         ticket_id = f"SR-{uuid.uuid4().hex[:5].upper()}"
         room_num = args.get("room_number", "Unspecified")
         desc = args.get("request_description") or args.get("description", "Guest service request")
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             ticket = SupportTicket(
                 id=ticket_id,
                 organization_id=organization_id,
@@ -1139,7 +1143,7 @@ class HospitalityToolRegistry:
     async def tool_create_support_ticket(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
         ticket_id = f"TKT-{uuid.uuid4().hex[:5].upper()}"
         summary = args.get("issue_summary") or "Guest reported issue"
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             ticket = SupportTicket(
                 id=ticket_id,
                 organization_id=organization_id,
@@ -1160,7 +1164,7 @@ class HospitalityToolRegistry:
     async def tool_handoff_to_human(self, args: Dict[str, Any], organization_id: str, property_id: str) -> Dict[str, Any]:
         reason = args.get("reason", "Guest requested human assistance")
         ticket_id = f"HDF-{uuid.uuid4().hex[:5].upper()}"
-        async with self._session_scope() as session:
+        async with self._session_scope(organization_id) as session:
             ticket = SupportTicket(
                 id=ticket_id,
                 organization_id=organization_id,
