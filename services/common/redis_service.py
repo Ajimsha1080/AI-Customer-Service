@@ -8,6 +8,7 @@ from apps.api.config import settings
 logger = logging.getLogger("hospitality_agent_cloud.redis")
 
 _redis_client = None
+_redis_clients_by_loop = {}
 _redis_client_sync = None
 _fake_server = None
 
@@ -44,8 +45,17 @@ async def get_redis_client():
     - Production: Strictly connects to real Redis instance with TLS and authentication. Fails at startup if unreachable.
     - Development / Testing: Connects to real Redis if reachable; falls back to fakeredis for zero-mock in-memory tests.
     """
-    global _redis_client
-    if _redis_client is not None:
+    global _redis_client, _redis_clients_by_loop
+    try:
+        loop_id = id(asyncio.get_running_loop())
+    except RuntimeError:
+        loop_id = 0
+
+    if settings.ENVIRONMENT == "testing":
+        cached = _redis_clients_by_loop.get(loop_id)
+        if cached is not None:
+            return cached
+    elif _redis_client is not None:
         return _redis_client
 
     import redis.asyncio as aioredis
@@ -70,7 +80,8 @@ async def get_redis_client():
 
             await client.ping()
             _redis_client = client
-            return _redis_client
+            _redis_clients_by_loop[loop_id] = client
+            return client
         except Exception as e:
             logger.critical(f"FATAL: Redis is unreachable in production environment: {e}")
             raise RuntimeError(f"CRITICAL: Production requires active Redis instance ({url}): {e}")
@@ -79,11 +90,14 @@ async def get_redis_client():
             client = aioredis.from_url(url, socket_connect_timeout=0.3, **kwargs)
             await client.ping()
             _redis_client = client
-            return _redis_client
+            _redis_clients_by_loop[loop_id] = client
+            return client
         except Exception:
             import fakeredis.aioredis
-            _redis_client = fakeredis.aioredis.FakeRedis(server=_get_fake_server(), decode_responses=True)
-            return _redis_client
+            client = fakeredis.aioredis.FakeRedis(server=_get_fake_server(), decode_responses=True)
+            _redis_client = client
+            _redis_clients_by_loop[loop_id] = client
+            return client
 
 def get_redis_client_sync():
     """Sync accessor returning either connected client or sync FakeRedis sharing same fake server."""

@@ -63,18 +63,12 @@ class MultiTenantRealtimeHub:
         return self._buffers[channel]
 
     async def _get_redis(self):
-        if self._redis_client is None:
-            try:
-                import redis.asyncio as aioredis
-                self._redis_client = aioredis.from_url(
-                    settings.REDIS_URL,
-                    socket_connect_timeout=1.0,
-                    decode_responses=True
-                )
-            except Exception as e:
-                logger.warning(f"Failed to connect to Redis: {e}")
-                self._redis_client = None
-        return self._redis_client
+        from services.common.redis_service import get_redis_client
+        try:
+            return await get_redis_client()
+        except Exception as e:
+            logger.warning(f"Failed to connect to Redis: {e}")
+            return None
 
     async def start_redis_subscriber(self):
         """Starts background Redis PubSub subscriber task for cross-replica event fanout."""

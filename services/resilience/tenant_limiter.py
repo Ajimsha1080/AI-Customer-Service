@@ -50,14 +50,12 @@ class TenantTokenBucketLimiter:
         self._local_buckets: Dict[str, Dict[str, float]] = {}
         self._redis_client = None
 
-    def _get_redis(self):
-        if self._redis_client is None:
-            try:
-                import redis.asyncio as aioredis
-                self._redis_client = aioredis.from_url(settings.REDIS_URL, socket_connect_timeout=0.3, decode_responses=True)
-            except Exception:
-                self._redis_client = None
-        return self._redis_client
+    async def _get_redis(self):
+        from services.common.redis_service import get_redis_client
+        try:
+            return await get_redis_client()
+        except Exception:
+            return None
 
     async def consume(
         self,
@@ -70,7 +68,7 @@ class TenantTokenBucketLimiter:
         capacity = burst_capacity if burst_capacity is not None else self.default_burst_capacity
         now = time.time()
 
-        r_client = self._get_redis()
+        r_client = await self._get_redis()
         if r_client:
             try:
                 key_tokens = f"hac:ratelimit:tb:{org_id}:tokens"
