@@ -5,7 +5,7 @@ from httpx import AsyncClient, ASGITransport
 from apps.api.main import app
 from apps.api.auth import create_access_token
 from services.billing.metering import SaaSMeteringService
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import User, Organization, Property, Agent, Conversation, Message, SupportTicket, Document, Subscription, ConversationStatus
 
 @pytest.fixture
@@ -95,6 +95,7 @@ async def test_full_lifecycle_e2e(superadmin_headers):
             "organization_id": org_id,
             "property_id": prop_id,
             "conversation_id": conv_id,
+            "guest_token": chat_1_data.get("guest_token"),
             "message": "Thank you! I would like to speak to a human staff member.",
             "channel": "web_widget"
         })
@@ -104,6 +105,7 @@ async def test_full_lifecycle_e2e(superadmin_headers):
 
         # 7. Verify Conversation is marked for Human Takeover in DB
         async with AsyncSessionLocal() as session:
+            await set_tenant_context(session, org_id)
             conv = await session.get(Conversation, conv_id)
             assert conv is not None
             assert conv.status == ConversationStatus.HUMAN_STAFF_TAKEN_OVER or conv.is_human_takeover is True
@@ -130,6 +132,7 @@ async def test_full_lifecycle_e2e(superadmin_headers):
             "organization_id": org_id,
             "property_id": prop_id,
             "conversation_id": conv_id,
+            "guest_token": chat_1_data.get("guest_token"),
             "message": "Can I get extra towels sent to room 204?",
             "channel": "web_widget"
         })
@@ -194,6 +197,15 @@ async def test_billing_tier_enforcement_and_seat_limits(superadmin_headers):
         assert a3_res.status_code == 402
         assert "Plan limit reached" in a3_res.json()["detail"] or "Agent creation limit reached" in a3_res.json()["detail"]
 
+        # Mark owner email_verified=True so H16 invitation check passes
+        owner_id = data["user"]["id"]
+        async with AsyncSessionLocal() as session:
+            await set_tenant_context(session, org_id)
+            owner_obj = await session.get(User, owner_id)
+            if owner_obj:
+                owner_obj.email_verified = True
+                await session.commit()
+
         # 4. Check Team Member Seats Quota
         # Currently 1 user exists (the owner). Starter max_seats is 2.
         # First invitation: allowed
@@ -205,6 +217,7 @@ async def test_billing_tier_enforcement_and_seat_limits(superadmin_headers):
 
         # Accept the invitation or create a second user to consume the seat
         async with AsyncSessionLocal() as session:
+            await set_tenant_context(session, org_id)
             user2 = User(
                 id=str(uuid.uuid4()),
                 organization_id=org_id,
@@ -226,10 +239,23 @@ async def test_billing_tier_enforcement_and_seat_limits(superadmin_headers):
         assert inv2_res.status_code == 402
         assert "seat limit reached" in inv2_res.json()["detail"].lower()
 
-        # 5. Super Admin upgrades organization to BUSINESS
+        # 5. Super Admin upgrades organization to BUSINESS (with customer support consent per H17)
+        from datetime import datetime, timezone, timedelta
+        from services.database.models import Organization
+        async with AsyncSessionLocal() as session:
+            await set_tenant_context(session, org_id)
+            org_obj = await session.get(Organization, org_id)
+            if org_obj:
+                org_obj.support_access_granted_until = datetime.now(timezone.utc) + timedelta(hours=1)
+                await session.commit()
+
+        imp_res = await ac.post(f"/api/v1/platform/support/impersonate/{org_id}", headers=superadmin_headers)
+        assert imp_res.status_code == 200, imp_res.text
+        imp_headers = {"Authorization": f"Bearer {imp_res.json()['impersonation_token']}"}
+
         upgrade_res = await ac.post(f"/api/v1/billing/subscription/upgrade?organization_id={org_id}", json={
             "plan_name": "BUSINESS"
-        }, headers=superadmin_headers)
+        }, headers=imp_headers)
         assert upgrade_res.status_code == 200
         assert upgrade_res.json()["plan_name"] == "BUSINESS"
 

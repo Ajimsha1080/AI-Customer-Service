@@ -231,6 +231,7 @@ async def upload_multipart_document(
         doc.status = "FAILED"
         doc.error_message = str(e)
 
+    await set_tenant_context(db, org_id)
     await db.commit()
     return {"id": doc.id, "title": doc.title, "status": doc.status, "document_type": ext, "bytes_processed": len(file_bytes)}
 

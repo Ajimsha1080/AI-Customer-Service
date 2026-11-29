@@ -7,7 +7,7 @@ from httpx import AsyncClient, ASGITransport
 from sqlalchemy import delete
 from apps.api.main import app
 from services.agent_runtime.tools import HospitalityToolRegistry
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import (
     User, Organization, Property, Room, Facility, Restaurant, Activity,
     RatePlan, Resident, SupportTicket, Reservation, Document
@@ -39,6 +39,7 @@ def viewer_headers():
 
 async def ensure_p2_db():
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, "org_p2_test")
         org = await session.get(Organization, "org_p2_test")
         if not org:
             org = Organization(id="org_p2_test", name="P2 Test Org", slug="p2-test-org")
@@ -279,6 +280,7 @@ async def test_real_tools_zero_fakes():
     assert res["success"] is True
     tkt_id = res["result"]["ticket_id"]
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
         tkt = await session.get(SupportTicket, tkt_id)
         assert tkt is not None
         assert tkt.description == "AC temperature stuck at 18C"
@@ -294,6 +296,7 @@ async def test_transactional_booking_and_double_booking_prevention():
 
     # Seed exactly one room
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
         await session.execute(delete(Reservation).where(Reservation.property_id == prop_id))
         await session.execute(delete(Room).where(Room.property_id == prop_id))
         room = Room(

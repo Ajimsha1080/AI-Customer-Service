@@ -88,9 +88,11 @@ class UsageMeteringService:
             try:
                 session = AsyncSessionLocal()
                 is_local = True
-                await set_tenant_context(session, organization_id)
             except Exception:
                 session = None
+
+        if session:
+            await set_tenant_context(session, organization_id)
 
         if session:
             try:
@@ -172,9 +174,11 @@ class UsageMeteringService:
             try:
                 session = AsyncSessionLocal()
                 is_local = True
-                await set_tenant_context(session, organization_id)
             except Exception:
                 session = None
+
+        if session:
+            await set_tenant_context(session, organization_id)
 
         if session:
             try:
@@ -226,9 +230,11 @@ class UsageMeteringService:
             try:
                 session = AsyncSessionLocal()
                 is_local = True
-                await set_tenant_context(session, organization_id)
             except Exception:
                 session = None
+
+        if session:
+            await set_tenant_context(session, organization_id)
 
         plan_name = "STARTER"
         default_limits = self.PLAN_LIMITS[plan_name]
@@ -302,9 +308,11 @@ class UsageMeteringService:
             try:
                 session = AsyncSessionLocal()
                 is_local = True
-                await set_tenant_context(session, organization_id)
             except Exception:
                 session = None
+
+        if session:
+            await set_tenant_context(session, organization_id)
 
         sub_obj = None
         if session:
@@ -631,9 +639,11 @@ class UsageMeteringService:
             try:
                 session = AsyncSessionLocal()
                 is_local = True
-                await set_tenant_context(session, organization_id)
             except Exception:
                 session = None
+
+        if session:
+            await set_tenant_context(session, organization_id)
 
         if session:
             try:

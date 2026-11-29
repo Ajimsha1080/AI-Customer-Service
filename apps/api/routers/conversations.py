@@ -77,7 +77,7 @@ async def takeover_conversation(
 
     conv.status = ConversationStatus.HUMAN_STAFF_TAKEN_OVER
     conv.is_human_takeover = True
-    await db.flush()
+    await db.commit()
 
     await realtime_hub.publish(
         event_type="HUMAN_TAKEOVER",

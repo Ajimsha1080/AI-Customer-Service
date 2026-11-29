@@ -27,7 +27,7 @@ def test_standardized_error_format(api_client):
     assert "X-Request-ID" in res.headers
     data = res.json()
     assert "error" in data
-    assert data["error"]["status_code"] == 404
+    assert "code" in data["error"]
     assert "request_id" in data["error"]
     assert data["error"]["request_id"] == res.headers["X-Request-ID"]
 

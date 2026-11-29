@@ -8,7 +8,7 @@ from apps.api.main import app
 from apps.api.auth import create_access_token
 from services.billing.metering import UsageMeteringService
 from services.billing.entitlements import entitlements_service
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import (
     User, Organization, Subscription, UsageEvent, Property, Document, Agent, Invitation
 )
@@ -18,6 +18,7 @@ from services.realtime.broadcaster import MultiTenantRealtimeHub
 async def test_billing_quota_resets_per_billing_period(db_session):
     """Phase 2.1: Quotas and spend caps count per billing period and reset across periods."""
     org_id = f"org_period_{uuid.uuid4().hex[:6]}"
+    await set_tenant_context(db_session, org_id)
     prop_id = f"prop_{uuid.uuid4().hex[:6]}"
     agent_id = f"agt_{uuid.uuid4().hex[:6]}"
 
@@ -108,6 +109,7 @@ async def test_billing_quota_resets_per_billing_period(db_session):
 async def test_entitlement_boundaries_seats_properties_documents_and_voice(db_session):
     """Phase 2.1: Server-side enforcement of subscription_status, seats, properties, documents, voice_enabled."""
     org_id = f"org_entitle_{uuid.uuid4().hex[:6]}"
+    await set_tenant_context(db_session, org_id)
     org = Organization(id=org_id, name="Entitlement Org", slug=f"slug-{org_id}")
     db_session.add(org)
 
@@ -186,6 +188,7 @@ async def test_entitlement_boundaries_seats_properties_documents_and_voice(db_se
 async def test_concurrency_safe_quota_enforcement(db_session):
     """Phase 2.1: Concurrency safety with atomic checks under parallel requests."""
     org_id = f"org_conc_{uuid.uuid4().hex[:6]}"
+    await set_tenant_context(db_session, org_id)
     org = Organization(id=org_id, name="Concurrency Org", slug=f"slug-{org_id}")
     db_session.add(org)
 
@@ -213,6 +216,7 @@ async def test_concurrency_safe_quota_enforcement(db_session):
     assert all(r[0] is True for r in results)
 
     # Insert 1 property and commit
+    await set_tenant_context(db_session, org_id)
     prop = Property(id=f"prop_{uuid.uuid4().hex[:6]}", organization_id=org_id, name="Atomic Property")
     db_session.add(prop)
     await db_session.commit()
@@ -240,6 +244,7 @@ async def test_readiness_probe_returns_503_on_dependency_outage():
 async def test_platform_telemetry_computed_from_real_checks(db_session):
     """Phase 2.3: /platform/telemetry dynamically computed from real checks and never hardcodes 100% OPERATIONAL."""
     org_id = f"org_telem_{uuid.uuid4().hex[:6]}"
+    await set_tenant_context(db_session, org_id)
     org = Organization(id=org_id, name="Telemetry Org", slug=f"slug-{org_id}")
     db_session.add(org)
 

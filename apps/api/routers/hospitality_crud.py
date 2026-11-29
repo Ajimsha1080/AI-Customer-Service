@@ -218,8 +218,9 @@ async def create_room(
         description=data.description
     )
     db.add(room)
-    await db.commit()
+    await db.flush()
     await db.refresh(room)
+    await db.commit()
     return room
 
 @router.get("/api/v1/rooms/{room_id}")
@@ -251,8 +252,9 @@ async def update_room(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found")
     for field, val in data.model_dump(exclude_unset=True).items():
         setattr(room, field, val)
-    await db.commit()
+    await db.flush()
     await db.refresh(room)
+    await db.commit()
     return room
 
 @router.delete("/api/v1/rooms/{room_id}")
@@ -308,8 +310,9 @@ async def create_facility(
         description=data.description
     )
     db.add(facility)
-    await db.commit()
+    await db.flush()
     await db.refresh(facility)
+    await db.commit()
     return facility
 
 @router.get("/api/v1/facilities/{facility_id}")
@@ -332,8 +335,9 @@ async def update_facility(facility_id: str, data: FacilityUpdate, current_user: 
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
     for field, val in data.model_dump(exclude_unset=True).items():
         setattr(fac, field, val)
-    await db.commit()
+    await db.flush()
     await db.refresh(fac)
+    await db.commit()
     return fac
 
 @router.delete("/api/v1/facilities/{facility_id}")
@@ -384,8 +388,9 @@ async def create_restaurant(data: RestaurantCreate, current_user: User = Depends
         menu_json=data.menu_json
     )
     db.add(rest)
-    await db.commit()
+    await db.flush()
     await db.refresh(rest)
+    await db.commit()
     return {
         "id": rest.id,
         "organization_id": rest.organization_id,
@@ -420,8 +425,9 @@ async def update_restaurant(restaurant_id: str, data: RestaurantUpdate, current_
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Restaurant not found")
     for field, val in data.model_dump(exclude_unset=True).items():
         setattr(rest, field, val)
-    await db.commit()
+    await db.flush()
     await db.refresh(rest)
+    await db.commit()
     return rest
 
 @router.delete("/api/v1/restaurants/{restaurant_id}")
@@ -473,8 +479,9 @@ async def create_activity(data: ActivityCreate, current_user: User = Depends(req
         description=data.description
     )
     db.add(act)
-    await db.commit()
+    await db.flush()
     await db.refresh(act)
+    await db.commit()
     return {
         "id": act.id,
         "organization_id": act.organization_id,
@@ -508,8 +515,9 @@ async def update_activity(activity_id: str, data: ActivityUpdate, current_user: 
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Activity not found")
     for field, val in data.model_dump(exclude_unset=True).items():
         setattr(act, field, val)
-    await db.commit()
+    await db.flush()
     await db.refresh(act)
+    await db.commit()
     return act
 
 @router.delete("/api/v1/activities/{activity_id}")
@@ -557,8 +565,9 @@ async def create_rate_plan(data: RatePlanCreate, current_user: User = Depends(re
         is_active=data.is_active
     )
     db.add(rp)
-    await db.commit()
+    await db.flush()
     await db.refresh(rp)
+    await db.commit()
     return rp
 
 @router.get("/api/v1/rate-plans/{rate_plan_id}")
@@ -581,8 +590,9 @@ async def update_rate_plan(rate_plan_id: str, data: RatePlanUpdate, current_user
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rate plan not found")
     for field, val in data.model_dump(exclude_unset=True).items():
         setattr(rp, field, val)
-    await db.commit()
+    await db.flush()
     await db.refresh(rp)
+    await db.commit()
     return rp
 
 @router.delete("/api/v1/rate-plans/{rate_plan_id}")
@@ -634,8 +644,9 @@ async def create_resident(data: ResidentCreate, current_user: User = Depends(req
         emergency_contact=data.emergency_contact
     )
     db.add(res_obj)
-    await db.commit()
+    await db.flush()
     await db.refresh(res_obj)
+    await db.commit()
     return res_obj
 
 @router.get("/api/v1/residents/{resident_id}")
@@ -658,8 +669,9 @@ async def update_resident(resident_id: str, data: ResidentUpdate, current_user: 
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resident not found")
     for field, val in data.model_dump(exclude_unset=True).items():
         setattr(r, field, val)
-    await db.commit()
+    await db.flush()
     await db.refresh(r)
+    await db.commit()
     return r
 
 @router.delete("/api/v1/residents/{resident_id}")
@@ -848,8 +860,9 @@ async def update_reservation(reservation_id: str, data: ReservationUpdate, curre
     if data.special_requests is not None:
         r.special_requests = data.special_requests
 
-    await db.commit()
+    await db.flush()
     await db.refresh(r)
+    await db.commit()
     return r
 
 @router.delete("/api/v1/reservations/{reservation_id}")
@@ -901,8 +914,9 @@ async def create_support_ticket(data: SupportTicketCreate, current_user: User = 
         status="OPEN"
     )
     db.add(ticket)
-    await db.commit()
+    await db.flush()
     await db.refresh(ticket)
+    await db.commit()
     return ticket
 
 @router.get("/api/v1/support-tickets/{ticket_id}")
@@ -925,8 +939,9 @@ async def update_support_ticket(ticket_id: str, data: SupportTicketUpdate, curre
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Support ticket not found")
     for field, val in data.model_dump(exclude_unset=True).items():
         setattr(t, field, val)
-    await db.commit()
+    await db.flush()
     await db.refresh(t)
+    await db.commit()
     return t
 
 @router.delete("/api/v1/support-tickets/{ticket_id}")

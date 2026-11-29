@@ -183,6 +183,7 @@ def test_human_takeover_stops_ai_and_staff_reply_relays(client, org_a_owner_head
             "organization_id": "org_azure_group",
             "property_id": prop_id,
             "conversation_id": conv_id,
+            "guest_token": c_res.json().get("guest_token"),
             "message": "Are you still an AI?"
         }
     )
@@ -199,14 +200,21 @@ def test_human_takeover_stops_ai_and_staff_reply_relays(client, org_a_owner_head
     assert staff_msg_res.status_code == 200
     assert staff_msg_res.json()["sender_type"] == "STAFF"
 
-def test_integration_sync_endpoint(client, org_a_owner_headers):
+def test_integration_sync_endpoint(client, org_a_owner_headers, monkeypatch):
     """1.6 Integration Sync: /sync updates last_synced_at and status."""
+    import httpx
+    from unittest.mock import AsyncMock
+
+    async def _mock_get(self, url, *args, **kwargs):
+        return httpx.Response(200, json={"rooms": [{"room_number": "101", "room_type": "Suite", "price_per_night": 200.0}]}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", _mock_get)
     connect_res = client.post(
         "/api/v1/live-updates/integrations",
         headers=org_a_owner_headers,
         json={
             "organization_id": "org_azure_group",
-            "property_id": "prop_test",
+            "property_id": "prop_azure_palm_resort",
             "name": "Sync Test ERP",
             "source_type": "REST_API",
             "source_url": "https://example.com/api/rooms",

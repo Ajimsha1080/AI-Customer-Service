@@ -5,7 +5,8 @@ from datetime import datetime, timezone, timedelta
 from httpx import AsyncClient, ASGITransport
 
 from apps.api.main import app
-from apps.api.auth import create_access_token
+from apps.api.auth import create_access_token, create_guest_session_token
+from services.database.session import set_tenant_context
 from services.agent_runtime.engine import AgentRuntimeEngine
 from services.operations.feature_flags import feature_flags
 from services.ai.resilience_router import llm_router
@@ -91,6 +92,7 @@ async def test_resilience_router_spend_cap_and_circuit_breakers(db_session):
 async def test_tenant_rate_limiter_fair_use_quota_on_endpoints(db_session):
     """Phase 1.3: Per-tenant token bucket rate limiting on chat and voice returning 429 + Retry-After."""
     org_id = f"org_limiter_{uuid.uuid4().hex[:6]}"
+    await set_tenant_context(db_session, org_id)
     prop_id = f"prop_{uuid.uuid4().hex[:6]}"
     agent_id = f"agent_{uuid.uuid4().hex[:6]}"
 
@@ -141,6 +143,7 @@ async def test_tenant_rate_limiter_fair_use_quota_on_endpoints(db_session):
 async def test_data_residency_boundary_rejection(db_session):
     """Phase 1.4: Strict enforcement of tenant data residency boundary on document uploads."""
     org_id = f"org_residency_{uuid.uuid4().hex[:6]}"
+    await set_tenant_context(db_session, org_id)
     prop_id = f"prop_res_{uuid.uuid4().hex[:6]}"
 
     # Org pinned to EU region
@@ -159,6 +162,7 @@ async def test_data_residency_boundary_rejection(db_session):
     )
     db_session.add(user)
     await db_session.commit()
+    await set_tenant_context(db_session, org_id)
 
     token = create_access_token({"sub": user.id, "email": user.email, "organization_id": org_id, "role": user.role})
     headers = {"Authorization": f"Bearer {token}"}
@@ -185,12 +189,16 @@ async def test_data_residency_boundary_rejection(db_session):
 async def test_retention_purger_worker_and_legal_hold(db_session):
     """Phase 1.5: Retention purger scheduled worker job deletes expired data and honors legal hold."""
     org_id = f"org_purge_{uuid.uuid4().hex[:6]}"
+    await set_tenant_context(db_session, org_id)
     prop_id = f"prop_purge_{uuid.uuid4().hex[:6]}"
 
     org = Organization(id=org_id, name="Purge Test Org", slug=f"slug-{org_id}")
     db_session.add(org)
     prop = Property(id=prop_id, organization_id=org_id, name="Old Resort")
     db_session.add(prop)
+    agt = Agent(id=f"agt_{uuid.uuid4().hex[:8]}", organization_id=org_id, property_id=prop_id, name="Purge Agent", status="ACTIVE")
+    db_session.add(agt)
+    await db_session.flush()
 
     # Seed an expired conversation older than 100 days
     old_time = datetime.now(timezone.utc) - timedelta(days=120)
@@ -199,7 +207,7 @@ async def test_retention_purger_worker_and_legal_hold(db_session):
         id=conv_id,
         organization_id=org_id,
         property_id=prop_id,
-        agent_id="agt_1",
+        agent_id=agt.id,
         created_at=old_time
     )
     db_session.add(conv)
@@ -229,6 +237,7 @@ async def test_retention_purger_worker_and_legal_hold(db_session):
 async def test_voice_pipeline_consent_and_pci_redaction(db_session):
     """Phase 1.6: Voice gateway consent chime enforcement and PCI DSS redaction."""
     org_id = f"org_voice_{uuid.uuid4().hex[:6]}"
+    await set_tenant_context(db_session, org_id)
     prop_id = f"prop_v_{uuid.uuid4().hex[:6]}"
     conv_id = f"conv_v_{uuid.uuid4().hex[:6]}"
 
@@ -236,11 +245,14 @@ async def test_voice_pipeline_consent_and_pci_redaction(db_session):
     db_session.add(org)
     prop = Property(id=prop_id, organization_id=org_id, name="Voice Hotel")
     db_session.add(prop)
+    agt = Agent(id=f"agt_v_{uuid.uuid4().hex[:8]}", organization_id=org_id, property_id=prop_id, name="Voice Agent", status="ACTIVE")
+    db_session.add(agt)
+    await db_session.flush()
     conv = Conversation(
         id=conv_id,
         organization_id=org_id,
         property_id=prop_id,
-        agent_id="agt_voice_1",
+        agent_id=agt.id,
         created_at=datetime.now(timezone.utc)
     )
     db_session.add(conv)
@@ -254,7 +266,7 @@ async def test_voice_pipeline_consent_and_pci_redaction(db_session):
                 "conversation_id": conv_id,
                 "organization_id": org_id,
                 "property_id": prop_id,
-                "agent_id": "agt_voice_1",
+                "agent_id": agt.id,
                 "duration_seconds": 95,
                 "raw_transcript": "My credit card number is 4111 2222 3333 4444 and cvv: 123",
                 "consent_acknowledged": False
@@ -270,7 +282,7 @@ async def test_voice_pipeline_consent_and_pci_redaction(db_session):
                 "conversation_id": conv_id,
                 "organization_id": org_id,
                 "property_id": prop_id,
-                "agent_id": "agt_voice_1",
+                "agent_id": agt.id,
                 "duration_seconds": 95,
                 "raw_transcript": "My credit card number is 4111-2222-3333-4444 and cvv: 123",
                 "consent_acknowledged": True
@@ -294,11 +306,12 @@ async def test_feature_flags_and_kill_switches(db_session):
     feature_flags.activate_kill_switch("kill_switch_voice")
     assert feature_flags.is_kill_switch_active("kill_switch_voice") is True
 
+    guest_token = create_guest_session_token(conversation_id="conv_kill", organization_id=org_id)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         res_voice = await ac.post(
             "/api/v1/voice/tts",
             json={"text": "Welcome to our hotel", "language": "English"},
-            headers={"X-Tenant-ID": org_id}
+            headers={"Authorization": f"Bearer {guest_token}"}
         )
         assert res_voice.status_code == 403
         assert "FEATURE_DISABLED" in res_voice.json().get("detail", "")
@@ -330,6 +343,7 @@ async def test_localization_portal_ui_strings():
 async def test_cursor_pagination_on_list_endpoints(db_session):
     """Phase 1.9: Cursor pagination operates on list endpoints with X-Next-Cursor and X-Has-More."""
     org_id = f"org_pagi_{uuid.uuid4().hex[:6]}"
+    await set_tenant_context(db_session, org_id)
     prop_id = f"prop_pagi_{uuid.uuid4().hex[:6]}"
 
     org = Organization(id=org_id, name="Pagination Org", slug=f"slug-{org_id}")
@@ -346,7 +360,10 @@ async def test_cursor_pagination_on_list_endpoints(db_session):
         is_active=True
     )
     db_session.add(user)
+    agt = Agent(id=f"agt_p_{uuid.uuid4().hex[:8]}", organization_id=org_id, property_id=prop_id, name="Pagi Agent", status="ACTIVE")
+    db_session.add(agt)
     await db_session.commit()
+    await set_tenant_context(db_session, org_id)
 
     # Seed 5 conversations
     for i in range(5):
@@ -354,7 +371,7 @@ async def test_cursor_pagination_on_list_endpoints(db_session):
             id=f"conv_pagi_{i}_{uuid.uuid4().hex[:4]}",
             organization_id=org_id,
             property_id=prop_id,
-            agent_id="agt_1",
+            agent_id=agt.id,
             customer_name=f"Guest {i}",
             created_at=datetime.now(timezone.utc) - timedelta(minutes=10 - i)
         )

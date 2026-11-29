@@ -49,15 +49,15 @@ async def test_metrics_and_db_health_protected(superadmin_token, viewer_token):
     """3.2 Protection: /metrics and /db-health require SUPER_ADMIN authorization."""
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # Public call -> 401
-        res_pub_metrics = await client.get("/metrics")
-        assert res_pub_metrics.status_code == 401
+        # Public call -> 401 or 403 (external IP for /metrics)
+        res_pub_metrics = await client.get("/metrics", headers={"X-Forwarded-For": "93.184.216.34"})
+        assert res_pub_metrics.status_code in (401, 403)
 
         res_pub_db = await client.get("/db-health")
         assert res_pub_db.status_code == 401
 
         # Non-super-admin (VIEWER) -> 403
-        res_viewer_metrics = await client.get("/metrics", headers={"Authorization": f"Bearer {viewer_token}"})
+        res_viewer_metrics = await client.get("/metrics", headers={"Authorization": f"Bearer {viewer_token}", "X-Forwarded-For": "93.184.216.34"})
         assert res_viewer_metrics.status_code == 403
 
         res_viewer_db = await client.get("/db-health", headers={"Authorization": f"Bearer {viewer_token}"})
@@ -143,6 +143,7 @@ async def test_concurrent_load_p95_latency_and_zero_cross_tenant_leakage(db_sess
 
     # Seed Tenant A
     org_a_id = f"org_load_a_{uuid.uuid4().hex[:6]}"
+    await set_tenant_context(db_session, org_a_id)
     org_a = Organization(id=org_a_id, name="Alpha Hotel Group", slug=f"slug-{org_a_id}")
     db_session.add(org_a)
     prop_a = Property(id=f"prop_a_{uuid.uuid4().hex[:6]}", organization_id=org_a_id, name="Alpha Hotel Property")
@@ -153,9 +154,11 @@ async def test_concurrent_load_p95_latency_and_zero_cross_tenant_leakage(db_sess
     db_session.add(agt_a)
     cfg_a = AgentConfig(id=f"cfg_a_{uuid.uuid4().hex[:6]}", agent_id=agt_a.id, system_prompt="Alpha Secret Policy: ALPHA_EXCLUSIVE_TOKEN_999", greeting="Welcome to Alpha Hotel")
     db_session.add(cfg_a)
+    await db_session.flush()
 
     # Seed Tenant B
     org_b_id = f"org_load_b_{uuid.uuid4().hex[:6]}"
+    await set_tenant_context(db_session, org_b_id)
     org_b = Organization(id=org_b_id, name="Beta Hostel Group", slug=f"slug-{org_b_id}")
     db_session.add(org_b)
     prop_b = Property(id=f"prop_b_{uuid.uuid4().hex[:6]}", organization_id=org_b_id, name="Beta Hostel Property")

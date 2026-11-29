@@ -171,11 +171,12 @@ async def async_purge_retention_data(payload: Dict[str, Any]) -> Dict[str, Any]:
     legal_hold = payload.get("legal_hold", False)
     logger.info(f"[TaskWorker] Purging retention data older than {days} days for org={org_id} (legal_hold={legal_hold})")
 
-    from services.database.session import AsyncSessionLocal
+    from services.database.session import AsyncSessionLocal, set_tenant_context
     from services.compliance.retention_purger import retention_purger
 
     async with AsyncSessionLocal() as session:
         if org_id:
+            await set_tenant_context(session, org_id)
             purge_result = await retention_purger.execute_retention_purge(
                 db=session,
                 org_id=org_id,

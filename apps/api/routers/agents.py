@@ -483,6 +483,7 @@ async def agent_chat(request: Request, agent_id: str, req: AgentChatRequest, db:
         language=req.language,
         conversation_id=conv.id
     )
+    await set_tenant_context(db, effective_org_id)
 
     # 5. Check if staff handoff was requested
     tools_executed = result.get("tools_executed") or [
@@ -501,6 +502,7 @@ async def agent_chat(request: Request, agent_id: str, req: AgentChatRequest, db:
         result["is_human_takeover"] = True
         ticket = SupportTicket(
             id=str(uuid.uuid4()),
+            organization_id=effective_org_id,
             conversation_id=conv.id,
             property_id=effective_prop_id,
             issue_summary=f"Guest requested staff assistance: {req.message[:200]}",
