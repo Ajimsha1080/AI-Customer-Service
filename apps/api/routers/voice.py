@@ -25,6 +25,21 @@ from services.database.models import VoiceSession, Agent, AgentStatus, ApiKey
 router = APIRouter(prefix="/api/v1/voice", tags=["Data Plane - Voice Gateway"])
 
 TTS_AUDIO_CACHE = {}
+TTS_CACHE_TTL_SECONDS = 3600
+TTS_LOCAL_CACHE_MAX = 100
+
+
+async def _store_tts_audio_cache(redis, redis_key: str, cache_key: str, audio_b64: str) -> None:
+    """Stores TTS audio in Redis with TTL, and keeps local fallback cache strictly bounded."""
+    try:
+        if redis:
+            await redis.set(redis_key, audio_b64, ex=TTS_CACHE_TTL_SECONDS)
+    except Exception:
+        pass
+    if len(TTS_AUDIO_CACHE) >= TTS_LOCAL_CACHE_MAX:
+        oldest_key = next(iter(TTS_AUDIO_CACHE))
+        TTS_AUDIO_CACHE.pop(oldest_key, None)
+    TTS_AUDIO_CACHE[cache_key] = audio_b64
 
 class TTSRequest(BaseModel):
     text: str
@@ -172,7 +187,7 @@ async def text_to_speech_gateway(
                 if res.status_code == 200:
                     audios = res.json().get("audios", [])
                     if audios and audios[0]:
-                        TTS_AUDIO_CACHE[cache_key] = audios[0]
+                        await _store_tts_audio_cache(redis, redis_tts_key, cache_key, audios[0])
                         return {"audio_base64": audios[0], "format": "audio/wav", "source": "REAL_SARVAM_AI_TTS"}
         except Exception as e:
             print("SARVAM TTS EXCEPTION:", str(e))
@@ -195,13 +210,13 @@ async def text_to_speech_gateway(
         buf = io.BytesIO()
         tts.write_to_fp(buf)
         b64_audio = base64.b64encode(buf.getvalue()).decode('utf-8')
-        TTS_AUDIO_CACHE[cache_key] = b64_audio
+        await _store_tts_audio_cache(redis, redis_tts_key, cache_key, b64_audio)
         return {"audio_base64": b64_audio, "format": "audio/mp3", "source": "REAL_GTTS_INDIC_VOICE"}
     except Exception as e:
         print("GTTS EXCEPTION:", str(e))
 
     synthetic_wav = generate_synthetic_wav_audio()
-    TTS_AUDIO_CACHE[cache_key] = synthetic_wav
+    await _store_tts_audio_cache(redis, redis_tts_key, cache_key, synthetic_wav)
     return {"audio_base64": synthetic_wav, "format": "audio/wav", "source": "GUARANTEED_SYNTHETIC_WAV_TTS"}
 
 

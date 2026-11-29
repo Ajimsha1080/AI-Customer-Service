@@ -1,16 +1,3 @@
-import sys
-from fastapi import Request
-from slowapi import Limiter
-
-from apps.api.config import settings
-from apps.api.auth import extract_client_ip
-
-def get_real_client_ip(request: Request) -> str:
-    """Extracts client IP using trusted-proxy handling."""
-    ip = extract_client_ip(request)
-    return ip or "127.0.0.1"
-
-import sys
 from fastapi import Request
 from slowapi import Limiter
 

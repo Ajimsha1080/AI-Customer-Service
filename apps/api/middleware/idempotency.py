@@ -2,23 +2,6 @@ import json
 import logging
 import hashlib
 from typing import Dict, Any, Optional
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response, JSONResponse
-from apps.api.config import settings
-
-from services.common.redis_service import get_redis_client
-
-logger = logging.getLogger("hospitality_agent_cloud.middleware.idempotency")
-
-# Backward compatibility reference for unit tests that clear state
-IDEMPOTENCY_CACHE: Dict[str, Dict[str, Any]] = {}
-IN_FLIGHT_KEYS: set = set()
-
-import json
-import logging
-import hashlib
-from typing import Dict, Any, Optional
 import jwt
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
