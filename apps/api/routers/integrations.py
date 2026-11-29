@@ -161,6 +161,7 @@ async def upload_knowledge_document(req: KnowledgeDocumentRequest, current_user:
         doc.status = "FAILED"
         doc.error_message = str(e)
 
+    await set_tenant_context(db, org_id)
     await db.commit()
     return {"id": doc.id, "title": doc.title, "status": doc.status, "vector_store": "pgvector"}
 

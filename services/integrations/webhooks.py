@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.config import settings
 from services.database.models import WebhookSubscription, WebhookDeliveryLog
+from services.database.session import set_tenant_context
 from services.security.encryption import decrypt_value
 from services.common.redis_service import get_redis_client
 
@@ -152,6 +153,7 @@ async def dispatch_customer_webhook(
             )
             subscription.is_active = False
             try:
+                await set_tenant_context(db, subscription.organization_id)
                 stmt_update = (
                     update(WebhookSubscription)
                     .where(WebhookSubscription.id == subscription.id)
@@ -162,6 +164,7 @@ async def dispatch_customer_webhook(
                 logger.error(f"[Webhook] Failed to update subscription is_active in DB: {e}")
 
     # Record delivery log
+    await set_tenant_context(db, subscription.organization_id)
     log_entry = WebhookDeliveryLog(
         id=delivery_id,
         subscription_id=subscription.id,

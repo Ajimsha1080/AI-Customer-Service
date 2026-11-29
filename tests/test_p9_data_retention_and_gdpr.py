@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from apps.api.main import app
 from apps.api.auth import create_access_token
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import (
     User, Organization, Property, Agent, Conversation, Message, Reservation,
     AuditLog, UserRole, UserSession
@@ -77,6 +77,7 @@ async def test_p9_retention_purge_and_gdpr_endpoints():
     old_date = now - timedelta(days=100)  # > 90 days old
 
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
         org = Organization(id=org_id, name="P9 Hotel", slug=f"p9-{uuid.uuid4().hex[:6]}", status="ACTIVE")
         session.add(org)
 
@@ -94,7 +95,7 @@ async def test_p9_retention_purge_and_gdpr_endpoints():
             organization_id=org_id,
             property_id=prop_id,
             name="P9 Concierge",
-            agent_type="FRONT_DESK",
+            agent_type="CONCIERGE",
             status="ACTIVE"
         )
         session.add(agent)
@@ -152,6 +153,7 @@ async def test_p9_retention_purge_and_gdpr_endpoints():
 
     token = create_access_token(data={"sub": user_id, "org": org_id, "role": "owner"})
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
         sess = UserSession(
             id=f"sess_p9_{uuid.uuid4().hex[:6]}",
             user_id=user_id,
@@ -190,6 +192,7 @@ async def test_p9_retention_purge_and_gdpr_endpoints():
 
         # Verify reservation customer PII was redacted
         async with AsyncSessionLocal() as session:
+            await set_tenant_context(session, org_id)
             stmt = select(Reservation).where(Reservation.organization_id == org_id)
             res = await session.execute(stmt)
             r = res.scalar_one_or_none()
@@ -201,6 +204,7 @@ async def test_p9_retention_purge_and_gdpr_endpoints():
         old_other_conv_id = f"conv_old_other_{uuid.uuid4().hex[:6]}"
         recent_other_conv_id = f"conv_rec_other_{uuid.uuid4().hex[:6]}"
         async with AsyncSessionLocal() as session:
+            await set_tenant_context(session, org_id)
             conv_expired = Conversation(
                 id=old_other_conv_id,
                 organization_id=org_id,
@@ -223,11 +227,13 @@ async def test_p9_retention_purge_and_gdpr_endpoints():
             await session.commit()
 
         async with AsyncSessionLocal() as session:
+            await set_tenant_context(session, org_id)
             purge_res = await retention_service.purge_guest_chat_logs(session, org_id=org_id)
             await session.commit()
             assert purge_res["purged_conversations"] >= 1
 
             # Confirm expired conv is gone, fresh conv remains
+            await set_tenant_context(session, org_id)
             res_c = await session.execute(select(Conversation).where(Conversation.organization_id == org_id))
             remaining_ids = [c.id for c in res_c.scalars().all()]
             assert old_other_conv_id not in remaining_ids

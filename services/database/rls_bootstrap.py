@@ -11,6 +11,7 @@ from services.database.models import (
     SCIMToken,
     ApiKey,
     Invitation,
+    Subscription,
 )
 
 
@@ -130,4 +131,23 @@ async def lookup_invitation_by_token(db: AsyncSession, token: str):
         )
         return _row_to_ns(res.first())
     res = await db.execute(select(Invitation).where(Invitation.token == token))
+    return res.scalar_one_or_none()
+
+
+async def lookup_subscription_org_by_stripe(
+    db: AsyncSession, customer_id: Optional[str], subscription_id: Optional[str]
+) -> Optional[str]:
+    """Bootstrap subscription organization_id lookup for Stripe webhooks prior to tenant context binding."""
+    if not customer_id and not subscription_id:
+        return None
+    if _is_postgres(db):
+        res = await db.execute(
+            text("SELECT lookup_subscription_org_by_stripe(:cid, :sid)"),
+            {"cid": customer_id, "sid": subscription_id},
+        )
+        return res.scalar_one_or_none()
+    stmt = select(Subscription.organization_id).where(
+        (Subscription.stripe_customer_id == customer_id) | (Subscription.stripe_subscription_id == subscription_id)
+    )
+    res = await db.execute(stmt)
     return res.scalar_one_or_none()

@@ -6,7 +6,7 @@ from httpx import AsyncClient, ASGITransport
 from sqlalchemy import select
 
 from apps.api.main import app
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import User, Organization, Property, Room, Reservation, UserRole, UserSession
 from services.agent_runtime.tools import HospitalityToolRegistry
 from services.common.redis_service import get_redis_client, acquire_distributed_lock
@@ -14,6 +14,7 @@ from apps.api.auth import create_access_token
 
 async def setup_f4_data():
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, "org_f4_test")
         # Organization
         org = await session.get(Organization, "org_f4_test")
         if not org:
@@ -65,6 +66,7 @@ async def setup_f4_data():
     import hashlib
     from datetime import datetime, timezone
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, "org_f4_test")
         session_hash = hashlib.sha256(token.encode()).hexdigest()
         sess_id = f"sess_f4_{uuid.uuid4().hex[:6]}"
         sess = UserSession(
@@ -195,8 +197,8 @@ async def test_f4_booking_success_and_email_dispatch():
     token = data["token"]
     headers = {"Authorization": f"Bearer {token}"}
 
-    check_in = (date.today() + timedelta(days=40)).isoformat()
-    check_out = (date.today() + timedelta(days=44)).isoformat()
+    check_in = (date.today() + timedelta(days=400)).isoformat()
+    check_out = (date.today() + timedelta(days=404)).isoformat()
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:

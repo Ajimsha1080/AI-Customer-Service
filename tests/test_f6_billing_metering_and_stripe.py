@@ -9,7 +9,7 @@ from httpx import AsyncClient, ASGITransport
 from sqlalchemy import select
 
 from apps.api.main import app
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import User, Organization, Subscription, UsageEvent, UserRole, UserSession
 from services.billing.metering import SaaSMeteringService
 from services.billing.stripe_service import StripeBillingService
@@ -19,6 +19,7 @@ async def setup_f6_tenant(plan_name="FREE", status="ACTIVE"):
     org_id = f"org_f6_{uuid.uuid4().hex[:6]}"
     user_id = f"user_f6_{uuid.uuid4().hex[:6]}"
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
         org = Organization(id=org_id, name="F6 Test Org", slug=f"f6-{uuid.uuid4().hex[:6]}", status="ACTIVE")
         session.add(org)
 
@@ -51,6 +52,7 @@ async def setup_f6_tenant(plan_name="FREE", status="ACTIVE"):
 
     token = create_access_token(data={"sub": user_id, "org": org_id, "role": "admin"})
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
         session_hash = hashlib.sha256(token.encode()).hexdigest()
         sess = UserSession(
             id=f"sess_f6_{uuid.uuid4().hex[:6]}",
@@ -91,6 +93,7 @@ async def test_f6_redis_usage_metering_and_postgres_sync():
         assert synced_count == 3
 
         # Verify records created in PostgreSQL UsageEvent table
+        await set_tenant_context(session, org_id)
         stmt = select(UsageEvent).where(UsageEvent.organization_id == org_id)
         res = await session.execute(stmt)
         events = res.scalars().all()
@@ -188,6 +191,7 @@ async def test_f6_stripe_webhooks_lifecycle():
 
         # Verify DB subscription is now past_due with grace period
         async with AsyncSessionLocal() as session:
+            await set_tenant_context(session, org_id)
             stmt = select(Subscription).where(Subscription.organization_id == org_id)
             res = await session.execute(stmt)
             sub = res.scalar_one_or_none()
@@ -219,6 +223,7 @@ async def test_f6_stripe_webhooks_lifecycle():
         assert res_paid.status_code == 200
 
         async with AsyncSessionLocal() as session:
+            await set_tenant_context(session, org_id)
             stmt = select(Subscription).where(Subscription.organization_id == org_id)
             res = await session.execute(stmt)
             sub = res.scalar_one_or_none()
@@ -249,6 +254,7 @@ async def test_f6_stripe_webhooks_lifecycle():
         assert res_del.status_code == 200
 
         async with AsyncSessionLocal() as session:
+            await set_tenant_context(session, org_id)
             stmt = select(Subscription).where(Subscription.organization_id == org_id)
             res = await session.execute(stmt)
             sub = res.scalar_one_or_none()
@@ -266,6 +272,7 @@ async def test_f6_dunning_grace_period_enforcement():
     # Case A: Within grace period (grace until tomorrow) -> Request permitted
     now = datetime.now(timezone.utc)
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
         stmt = select(Subscription).where(Subscription.organization_id == org_id)
         res = await session.execute(stmt)
         sub = res.scalar_one_or_none()
@@ -278,6 +285,7 @@ async def test_f6_dunning_grace_period_enforcement():
 
     # Case B: Grace period expired (grace ended yesterday) -> Request blocked (402)
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
         stmt = select(Subscription).where(Subscription.organization_id == org_id)
         res = await session.execute(stmt)
         sub = res.scalar_one_or_none()

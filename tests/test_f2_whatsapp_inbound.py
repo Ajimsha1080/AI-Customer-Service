@@ -7,6 +7,7 @@ from httpx import AsyncClient, ASGITransport
 
 from apps.api.main import app
 from apps.api.config import settings
+from services.database.session import set_tenant_context
 from services.database.models import (
     Organization, Property, Agent, AgentStatus, AgentConfig,
     WhatsAppChannelMapping
@@ -32,6 +33,7 @@ async def test_f2_whatsapp_inbound_schema_variations_and_deduplication(db_sessio
         monkeypatch.setattr(settings, "WHATSAPP_APP_SECRET", test_secret)
 
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="WA Hotel", slug=f"wa-hotel-{uuid.uuid4().hex[:6]}", status="active")
         prop_id = str(uuid.uuid4())
         prop = Property(id=prop_id, organization_id=org_id, name="WA Resort")
@@ -58,8 +60,11 @@ async def test_f2_whatsapp_inbound_schema_variations_and_deduplication(db_sessio
             is_active=True
         )
         db_session.add(org)
+        await db_session.flush()
         db_session.add(prop)
+        await db_session.flush()
         db_session.add(agent)
+        await db_session.flush()
         db_session.add(config)
         db_session.add(mapping)
         await db_session.commit()

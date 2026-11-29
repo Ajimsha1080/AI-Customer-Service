@@ -1,6 +1,7 @@
 import pytest
 import uuid
 from services.agent_runtime.tools import HospitalityToolRegistry, redact_sensitive_values
+from services.database.session import set_tenant_context
 from services.database.models import Organization, Property, Room, LiveUpdate
 
 @pytest.mark.asyncio
@@ -60,9 +61,17 @@ async def test_f3_agent_runtime_tool_security_and_error_handling(db_session, mon
         content="Exclusive rooftop access for Org B guests",
         is_active=True
     )
+    await set_tenant_context(db_session, org_a)
+    db_session.add(Organization(id=org_a, name="Org A", slug=f"org-a-{org_a[:8]}"))
+    db_session.add(Property(id=prop_a, organization_id=org_a, name="Prop A"))
     db_session.add(room_a)
-    db_session.add(room_b)
     db_session.add(notice_a)
+    await db_session.flush()
+
+    await set_tenant_context(db_session, org_b)
+    db_session.add(Organization(id=org_b, name="Org B", slug=f"org-b-{org_b[:8]}"))
+    db_session.add(Property(id=prop_b, organization_id=org_b, name="Prop B"))
+    db_session.add(room_b)
     db_session.add(notice_b)
     await db_session.commit()
 

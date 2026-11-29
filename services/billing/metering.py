@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import UsageEvent, Subscription, Agent, Document, User
 
 logger = logging.getLogger("hospitality_agent_cloud.billing.metering")
@@ -88,6 +88,7 @@ class UsageMeteringService:
             try:
                 session = AsyncSessionLocal()
                 is_local = True
+                await set_tenant_context(session, organization_id)
             except Exception:
                 session = None
 
@@ -171,6 +172,7 @@ class UsageMeteringService:
             try:
                 session = AsyncSessionLocal()
                 is_local = True
+                await set_tenant_context(session, organization_id)
             except Exception:
                 session = None
 
@@ -224,6 +226,7 @@ class UsageMeteringService:
             try:
                 session = AsyncSessionLocal()
                 is_local = True
+                await set_tenant_context(session, organization_id)
             except Exception:
                 session = None
 
@@ -299,6 +302,7 @@ class UsageMeteringService:
             try:
                 session = AsyncSessionLocal()
                 is_local = True
+                await set_tenant_context(session, organization_id)
             except Exception:
                 session = None
 
@@ -574,6 +578,7 @@ class UsageMeteringService:
         try:
             for t in tenants:
                 tenant_id = t if isinstance(t, str) else t.decode()
+                await set_tenant_context(session, tenant_id)
                 events_key = f"hac:metering:{tenant_id}:events"
                 while True:
                     raw_event = await client.lpop(events_key)
@@ -593,6 +598,7 @@ class UsageMeteringService:
                     session.add(usage_rec)
                     total_synced += 1
 
+                await session.flush()
                 for res in ["tokens", "voice_minutes", "whatsapp_messages", "agent_turn", "llm_tokens", "messages"]:
                     await client.delete(f"hac:metering:{tenant_id}:{res}")
                 await client.srem("hac:metering:active_tenants", tenant_id)
@@ -625,6 +631,7 @@ class UsageMeteringService:
             try:
                 session = AsyncSessionLocal()
                 is_local = True
+                await set_tenant_context(session, organization_id)
             except Exception:
                 session = None
 

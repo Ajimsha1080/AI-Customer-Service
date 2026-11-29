@@ -7,7 +7,7 @@ from httpx import AsyncClient, ASGITransport
 from sqlalchemy import select, delete
 
 from apps.api.main import app
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import User, Organization, Property, Document, DocumentChunk, UserRole, UserSession
 from services.rag.vector_store import RAGVectorService, compute_bm25_scores, reciprocal_rank_fusion
 from services.rag.pipeline import RAGPipeline
@@ -15,29 +15,18 @@ from apps.api.auth import create_access_token
 
 async def setup_f5_data():
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, "org_f5_a")
         # Create Org A
         org_a = await session.get(Organization, "org_f5_a")
         if not org_a:
             org_a = Organization(id="org_f5_a", name="Tenant A Hotel", slug="tenant-a-hotel", status="ACTIVE")
             session.add(org_a)
 
-        # Create Org B
-        org_b = await session.get(Organization, "org_f5_b")
-        if not org_b:
-            org_b = Organization(id="org_f5_b", name="Tenant B Hotel", slug="tenant-b-hotel", status="ACTIVE")
-            session.add(org_b)
-
         # Property A
         prop_a = await session.get(Property, "prop_f5_a")
         if not prop_a:
             prop_a = Property(id="prop_f5_a", organization_id="org_f5_a", name="Hotel A")
             session.add(prop_a)
-
-        # Property B
-        prop_b = await session.get(Property, "prop_f5_b")
-        if not prop_b:
-            prop_b = Property(id="prop_f5_b", organization_id="org_f5_b", name="Hotel B")
-            session.add(prop_b)
 
         # Admin user for Org A
         user_a = await session.get(User, "user_f5_admin_a")
@@ -54,10 +43,26 @@ async def setup_f5_data():
             )
             session.add(user_a)
 
+        await session.flush()
+        await set_tenant_context(session, "org_f5_b")
+
+        # Create Org B
+        org_b = await session.get(Organization, "org_f5_b")
+        if not org_b:
+            org_b = Organization(id="org_f5_b", name="Tenant B Hotel", slug="tenant-b-hotel", status="ACTIVE")
+            session.add(org_b)
+
+        # Property B
+        prop_b = await session.get(Property, "prop_f5_b")
+        if not prop_b:
+            prop_b = Property(id="prop_f5_b", organization_id="org_f5_b", name="Hotel B")
+            session.add(prop_b)
+
         await session.commit()
 
     token_a = create_access_token(data={"sub": "user_f5_admin_a", "org": "org_f5_a", "role": "admin"})
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, "org_f5_a")
         session_hash = hashlib.sha256(token_a.encode()).hexdigest()
         sess_id = f"sess_f5_{uuid.uuid4().hex[:6]}"
         sess = UserSession(
@@ -96,6 +101,7 @@ async def test_f5_hybrid_search_bm25_and_rrf():
 
     # Clean existing docs for this test org
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
         await session.execute(delete(DocumentChunk).where(DocumentChunk.metadata_json["organization_id"].as_string() == org_id))
         await session.execute(delete(Document).where(Document.organization_id == org_id))
         await session.commit()
@@ -220,6 +226,7 @@ async def test_f5_reindexing_on_update_and_delete():
 
         # Verify chunks deleted from DB
         async with AsyncSessionLocal() as session:
+            await set_tenant_context(session, "org_f5_a")
             stmt = select(DocumentChunk).where(DocumentChunk.document_id == doc_id)
             res = await session.execute(stmt)
             assert len(res.scalars().all()) == 0

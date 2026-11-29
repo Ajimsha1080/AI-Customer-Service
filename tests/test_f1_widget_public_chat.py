@@ -2,7 +2,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from apps.api.main import app
 from services.database.models import Agent, AgentStatus, AgentConfig, Organization, Property
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 import uuid
 
 @pytest.mark.asyncio
@@ -17,6 +17,7 @@ async def test_public_agent_endpoint_and_chat_flow(prepare_db):
     6. Chat to non-ACTIVE agent returns 400.
     """
     async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, "org_f1_test")
         test_org = Organization(id="org_f1_test", name="F1 Test Org", slug="f1-test-org")
         test_prop = Property(id="prop_f1_test", organization_id="org_f1_test", name="F1 Test Prop")
         active_agent = Agent(

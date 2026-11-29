@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 from typing import List, Dict, Any, Optional
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import Document, DocumentChunk
 from services.rag.embeddings import BaseEmbeddingProvider, get_embedding_provider, LocalHashedEmbeddingProvider
 
@@ -118,13 +118,18 @@ class PostgresPgVectorStore(VectorStoreInterface):
         self.db_session = db_session
         self.embedder = embedder or get_embedding_provider()
 
-    async def _get_session(self):
+    async def _get_session(self, organization_id: Optional[str] = None):
         if self.db_session:
+            if organization_id:
+                await set_tenant_context(self.db_session, organization_id)
             return self.db_session, False
-        return AsyncSessionLocal(), True
+        session = AsyncSessionLocal()
+        if organization_id:
+            await set_tenant_context(session, organization_id)
+        return session, True
 
     async def add_documents(self, documents: List[Dict[str, Any]], organization_id: str, property_id: str, agent_id: Optional[str] = None) -> List[str]:
-        session, is_local_session = await self._get_session()
+        session, is_local_session = await self._get_session(organization_id)
         added_ids = []
 
         try:
@@ -217,7 +222,7 @@ class PostgresPgVectorStore(VectorStoreInterface):
                 await session.close()
 
     async def delete_document(self, document_id: str, organization_id: str, property_id: str) -> bool:
-        session, is_local_session = await self._get_session()
+        session, is_local_session = await self._get_session(organization_id)
         try:
             stmt = select(Document).where(
                 Document.organization_id == organization_id,
@@ -246,7 +251,7 @@ class PostgresPgVectorStore(VectorStoreInterface):
     async def similarity_search(self, query: str, organization_id: str, property_id: str, agent_id: Optional[str] = None, top_k: int = 5) -> List[Dict[str, Any]]:
         if not query or not query.strip() or not organization_id:
             return []
-        session, is_local_session = await self._get_session()
+        session, is_local_session = await self._get_session(organization_id)
         query_vec = await self.embedder.embed_text_async(query)
 
         try:
@@ -356,7 +361,7 @@ class RAGVectorService(PostgresPgVectorStore):
         """Performs BM25 keyword search over chunks scoped strictly by organization_id and property_id."""
         if not query or not query.strip() or not organization_id:
             return []
-        session, is_local = await self._get_session()
+        session, is_local = await self._get_session(organization_id)
         try:
             stmt = select(DocumentChunk).join(Document, DocumentChunk.document_id == Document.id).where(
                 Document.organization_id == organization_id,
@@ -401,7 +406,7 @@ class RAGVectorService(PostgresPgVectorStore):
 
     async def reindex_document_async(self, doc_id: str, title: str, content: str, organization_id: str, property_id: str, metadata: dict) -> List[str]:
         """Re-indexes an existing document on update: cleans old chunks, generates new chunks, embeds, and updates metadata."""
-        session, is_local = await self._get_session()
+        session, is_local = await self._get_session(organization_id)
         try:
             stmt = select(Document).where(Document.id == doc_id, Document.organization_id == organization_id)
             res = await session.execute(stmt)

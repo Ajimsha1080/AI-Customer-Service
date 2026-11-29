@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 
 from apps.api.config import settings
-from services.database.session import get_db, AsyncSessionLocal
-from services.database.models import WebhookSubscription, WebhookDeliveryLog
+from services.database.session import get_db, AsyncSessionLocal, set_tenant_context
+from services.database.models import Organization, WebhookSubscription, WebhookDeliveryLog
 from services.security.encryption import encrypt_value
 from services.common.redis_service import get_redis_client
 from services.integrations.webhooks import (
@@ -36,6 +36,9 @@ async def test_p11_webhook_delivery_success_with_hmac_signature():
     mock_client = httpx.AsyncClient(transport=mock_transport)
 
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
+        session.add(Organization(id=org_id, name="P11 Org", slug=org_id))
+        await session.flush()
         sub = WebhookSubscription(
             id=f"sub_{uuid.uuid4().hex[:12]}",
             organization_id=org_id,
@@ -88,6 +91,9 @@ async def test_p11_webhook_delivery_exponential_backoff_and_retry():
     mock_client = httpx.AsyncClient(transport=mock_transport)
 
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
+        session.add(Organization(id=org_id, name="P11 Org", slug=org_id))
+        await session.flush()
         sub = WebhookSubscription(
             id=f"sub_{uuid.uuid4().hex[:12]}",
             organization_id=org_id,
@@ -133,6 +139,9 @@ async def test_p11_webhook_auto_pause_after_10_consecutive_failures():
         await redis.set(f"webhook:failures:{sub_id}", 9)
 
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
+        session.add(Organization(id=org_id, name="P11 Org", slug=org_id))
+        await session.flush()
         sub = WebhookSubscription(
             id=sub_id,
             organization_id=org_id,
@@ -164,6 +173,7 @@ async def test_p11_webhook_auto_pause_after_10_consecutive_failures():
             assert int(failures) == 10
 
         # Verify subscription was auto-paused
+        await set_tenant_context(session, org_id)
         stmt = select(WebhookSubscription).where(WebhookSubscription.id == sub_id)
         res = await session.execute(stmt)
         updated_sub = res.scalar_one()
@@ -179,6 +189,9 @@ async def test_p11_production_prohibits_fake_success(monkeypatch):
     monkeypatch.setattr(settings, "ENVIRONMENT", "production")
 
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, org_id)
+        session.add(Organization(id=org_id, name="P11 Org", slug=org_id))
+        await session.flush()
         sub = WebhookSubscription(
             id=f"sub_prod_{uuid.uuid4().hex[:12]}",
             organization_id=org_id,

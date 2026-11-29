@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.config import settings
 from services.database.session import set_tenant_context
+from services.database.rls_bootstrap import lookup_subscription_org_by_stripe
 from services.database.models import Subscription, Organization, ProcessedWebhookEvent
 from services.billing.metering import SaaSMeteringService
 from services.resilience.circuit_breaker import get_circuit_breaker, CircuitBreakerOpenError
@@ -258,6 +259,7 @@ class StripeBillingService:
                 )
 
             if org_id:
+                await set_tenant_context(db, org_id)
                 await metering_service.update_subscription_plan_async(org_id, target_plan, db=db)
 
                 # Persist Stripe customer & subscription IDs
@@ -286,6 +288,9 @@ class StripeBillingService:
             sub_status = event_data.get("status", "active")
 
             if cust_id or sub_id:
+                resolved_org_id = await lookup_subscription_org_by_stripe(db, cust_id, sub_id)
+                if resolved_org_id:
+                    await set_tenant_context(db, resolved_org_id)
                 stmt = select(Subscription).where(
                     (Subscription.stripe_customer_id == cust_id) | (Subscription.stripe_subscription_id == sub_id)
                 )
@@ -310,6 +315,9 @@ class StripeBillingService:
             sub_id = event_data.get("id") or event_data.get("subscription")
 
             if cust_id or sub_id:
+                resolved_org_id = await lookup_subscription_org_by_stripe(db, cust_id, sub_id)
+                if resolved_org_id:
+                    await set_tenant_context(db, resolved_org_id)
                 stmt = select(Subscription).where(
                     (Subscription.stripe_customer_id == cust_id) | (Subscription.stripe_subscription_id == sub_id)
                 )

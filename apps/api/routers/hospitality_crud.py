@@ -779,8 +779,9 @@ async def create_reservation(data: ReservationCreate, current_user: User = Depen
                 special_requests=data.special_requests
             )
             db.add(reservation)
-            await db.commit()
+            await db.flush()
             await db.refresh(reservation)
+            await db.commit()
 
             # Send confirmation email on successful booking
             try:
