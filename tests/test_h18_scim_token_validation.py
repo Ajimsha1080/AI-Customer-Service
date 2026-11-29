@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from apps.api.main import app
 from apps.api.auth import create_access_token, hash_password
+from services.database.session import set_tenant_context
 from services.database.models import User, Organization, UserRole, UserSession, SCIMToken
 
 @pytest.mark.asyncio
@@ -21,6 +22,7 @@ async def test_h18_scim_bearer_token_argon2_and_revocation(db_session):
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         # Create Test Org
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(
             id=org_id,
             name="SCIM Test Org",
@@ -42,6 +44,7 @@ async def test_h18_scim_bearer_token_argon2_and_revocation(db_session):
         )
         db_session.add(admin_user)
         await db_session.commit()
+        await set_tenant_context(db_session, org_id)
 
         # Admin login session
         admin_token = create_access_token({"sub": admin_user.id, "email": admin_user.email, "role": "OWNER", "org_id": org_id, "is_login": True})
@@ -91,6 +94,7 @@ async def test_h18_scim_bearer_token_argon2_and_revocation(db_session):
         token_id = res_create.json()["id"]
 
         # Verify token in DB is Argon2 hashed (starts with $argon2)
+        await set_tenant_context(db_session, org_id)
         stmt = select(SCIMToken).where(SCIMToken.id == token_id)
         res_db = await db_session.execute(stmt)
         token_row = res_db.scalar_one()
@@ -118,6 +122,7 @@ async def test_h18_scim_bearer_token_argon2_and_revocation(db_session):
         assert "revoked" in res_after_revoke.json()["detail"].lower()
 
         # 6. Expiry check: Create expired token
+        await set_tenant_context(db_session, org_id)
         exp_token_id = str(uuid.uuid4())
         raw_exp_token = f"scim_{exp_token_id}_expiredsecret12345"
         exp_row = SCIMToken(

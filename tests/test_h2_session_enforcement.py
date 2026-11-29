@@ -10,7 +10,7 @@ from apps.api.auth import (
     hash_password, create_access_token, create_user_session, _hash_token
 )
 from services.database.models import User, Organization, UserRole, UserSession, AuditLog
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 
 @pytest.mark.asyncio
 async def test_h2_session_enforcement_and_impersonation_audit(prepare_db):
@@ -31,6 +31,7 @@ async def test_h2_session_enforcement_and_impersonation_audit(prepare_db):
     sa_id = f"usr_h2_sa_{uid}"
 
     async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, org_id)
         test_org = Organization(
             id=org_id,
             name="H2 Test Org",
@@ -46,6 +47,9 @@ async def test_h2_session_enforcement_and_impersonation_audit(prepare_db):
             role=UserRole.ADMIN,
             is_active=True
         )
+        db.add_all([test_org, test_user])
+        await db.flush()
+        await set_tenant_context(db, "org_azure_group")
         super_admin = User(
             id=sa_id,
             organization_id="org_azure_group",
@@ -55,7 +59,7 @@ async def test_h2_session_enforcement_and_impersonation_audit(prepare_db):
             role=UserRole.SUPER_ADMIN,
             is_active=True
         )
-        db.add_all([test_org, test_user, super_admin])
+        db.add(super_admin)
         await db.commit()
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -78,6 +82,7 @@ async def test_h2_session_enforcement_and_impersonation_audit(prepare_db):
             "is_login": True
         })
         async with AsyncSessionLocal() as db:
+            await set_tenant_context(db, org_id)
             sess_valid = await create_user_session(
                 db=db,
                 user_id=user_id,
@@ -97,6 +102,7 @@ async def test_h2_session_enforcement_and_impersonation_audit(prepare_db):
             "is_login": True
         })
         async with AsyncSessionLocal() as db:
+            await set_tenant_context(db, org_id)
             sess_revoked = await create_user_session(
                 db=db,
                 user_id=user_id,
@@ -118,6 +124,7 @@ async def test_h2_session_enforcement_and_impersonation_audit(prepare_db):
             "is_login": True
         })
         async with AsyncSessionLocal() as db:
+            await set_tenant_context(db, org_id)
             sess_expired = await create_user_session(
                 db=db,
                 user_id=user_id,
@@ -139,6 +146,7 @@ async def test_h2_session_enforcement_and_impersonation_audit(prepare_db):
             "is_login": True
         })
         async with AsyncSessionLocal() as db:
+            await set_tenant_context(db, org_id)
             sess_idle = await create_user_session(
                 db=db,
                 user_id=user_id,
@@ -170,6 +178,7 @@ async def test_h2_session_enforcement_and_impersonation_audit(prepare_db):
             "is_login": True
         })
         async with AsyncSessionLocal() as db:
+            await set_tenant_context(db, "org_azure_group")
             await create_user_session(
                 db=db,
                 user_id=sa_id,
@@ -190,6 +199,7 @@ async def test_h2_session_enforcement_and_impersonation_audit(prepare_db):
         # Verify a UserSession row was created for the impersonation token, capped at 60 mins
         imp_token_hash = _hash_token(imp_token)
         async with AsyncSessionLocal() as db:
+            await set_tenant_context(db, org_id)
             stmt = select(UserSession).where(UserSession.session_token_hash == imp_token_hash)
             res = await db.execute(stmt)
             imp_sess = res.scalar_one_or_none()
@@ -209,6 +219,7 @@ async def test_h2_session_enforcement_and_impersonation_audit(prepare_db):
 
         # Verify an audit log row was recorded for the impersonated request
         async with AsyncSessionLocal() as db:
+            await set_tenant_context(db, org_id)
             audit_stmt = select(AuditLog).where(
                 AuditLog.action == "SUPPORT_IMPERSONATED_REQUEST",
                 AuditLog.organization_id == org_id

@@ -14,7 +14,7 @@ from sqlalchemy import select, func, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.config import settings
-from services.database.session import get_db
+from services.database.session import get_db, set_tenant_context
 from services.database.models import User, Organization, Agent, IntegrationSource, UserRole, UserSession
 from services.database.audit import record_audit_log_async
 from apps.api.auth import get_super_admin_user, decode_access_token, _hash_token
@@ -276,6 +276,7 @@ async def impersonate_organization(
     token = create_impersonation_token(admin_user=current_user, target_org_id=org_id, expires_in_minutes=max(1, remaining_minutes))
 
     # H2: Impersonation gets its own session row, max 60 minutes
+    await set_tenant_context(db, org_id)
     client_ip = extract_client_ip(request) if request else None
     user_agent = request.headers.get("User-Agent") if request else None
     await create_user_session(

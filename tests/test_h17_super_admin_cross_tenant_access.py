@@ -6,6 +6,7 @@ from httpx import AsyncClient, ASGITransport
 
 from apps.api.main import app
 from apps.api.auth import create_access_token, hash_password
+from services.database.session import set_tenant_context
 from services.database.models import User, Organization, UserRole, UserSession
 
 @pytest.mark.asyncio
@@ -20,6 +21,7 @@ async def test_h17_super_admin_cross_tenant_access_control_and_break_glass(db_se
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         # Create Customer Tenant Org
         cust_org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, cust_org_id)
         cust_org = Organization(
             id=cust_org_id,
             name="Customer Hotel",
@@ -40,9 +42,11 @@ async def test_h17_super_admin_cross_tenant_access_control_and_break_glass(db_se
             email_verified=True
         )
         db_session.add(cust_user)
+        await db_session.flush()
 
         # Create Platform Admin Org
         platform_org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, platform_org_id)
         platform_org = Organization(
             id=platform_org_id,
             name="Platform Admin Org",
@@ -77,6 +81,7 @@ async def test_h17_super_admin_cross_tenant_access_control_and_break_glass(db_se
         )
         db_session.add(sa2)
         await db_session.commit()
+        await set_tenant_context(db_session, platform_org_id)
 
         # Generate login tokens and sessions for Super Admins
         token_sa1 = create_access_token({"sub": sa1.id, "email": sa1.email, "role": "SUPER_ADMIN", "org_id": platform_org_id, "is_login": True})
@@ -108,6 +113,8 @@ async def test_h17_super_admin_cross_tenant_access_control_and_break_glass(db_se
             is_revoked=False
         )
         db_session.add(session_sa2)
+        await db_session.flush()
+        await set_tenant_context(db_session, cust_org_id)
 
         token_cust = create_access_token({"sub": cust_user.id, "email": cust_user.email, "role": "OWNER", "org_id": cust_org_id, "is_login": True})
         session_cust = UserSession(
@@ -124,6 +131,7 @@ async def test_h17_super_admin_cross_tenant_access_control_and_break_glass(db_se
         )
         db_session.add(session_cust)
         await db_session.commit()
+        await set_tenant_context(db_session, platform_org_id)
 
         headers_sa1 = {"Authorization": f"Bearer {token_sa1}"}
         headers_sa2 = {"Authorization": f"Bearer {token_sa2}"}
@@ -139,6 +147,7 @@ async def test_h17_super_admin_cross_tenant_access_control_and_break_glass(db_se
         cust_org.support_access_granted_until = datetime.now(timezone.utc) + timedelta(hours=2)
         cust_org.support_access_granted_by = cust_user.id
         await db_session.commit()
+        await set_tenant_context(db_session, platform_org_id)
 
         # Super Admin 1 requests consented impersonation session
         res_impersonate = await ac.post(f"/api/v1/platform/support/impersonate/{cust_org_id}", headers=headers_sa1)
@@ -154,6 +163,7 @@ async def test_h17_super_admin_cross_tenant_access_control_and_break_glass(db_se
         # Revoke customer support access
         cust_org.support_access_granted_until = None
         await db_session.commit()
+        await set_tenant_context(db_session, platform_org_id)
 
         # 3. Two-Person Break-Glass Flow
         # SA1 requests break-glass access

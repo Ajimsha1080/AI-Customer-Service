@@ -16,6 +16,7 @@ from apps.api.auth import (
     _hash_token,
     get_current_user
 )
+from services.database.session import set_tenant_context
 from services.database.models import User, Organization, UserRole, UserSession
 
 @pytest.mark.asyncio
@@ -28,6 +29,7 @@ async def test_h4_refresh_token_rotation_and_reuse_detection(db_session):
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         # Create test user
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         user_id = str(uuid.uuid4())
         email = f"user_{uuid.uuid4().hex[:6]}@example.com"
         org = Organization(id=org_id, name="Test Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
@@ -79,6 +81,7 @@ async def test_h4_revoke_user_session_hash_matching(db_session):
     """
     # Create test user
     org_id = str(uuid.uuid4())
+    await set_tenant_context(db_session, org_id)
     user_id = str(uuid.uuid4())
     email = f"user_{uuid.uuid4().hex[:6]}@example.com"
     org = Organization(id=org_id, name="Test Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
@@ -94,6 +97,7 @@ async def test_h4_revoke_user_session_hash_matching(db_session):
     db_session.add(org)
     db_session.add(user)
     await db_session.commit()
+    await set_tenant_context(db_session, org_id)
 
     # Create access token and active session
     access_token = create_access_token({"sub": user.id, "org_id": org_id, "role": "admin", "is_login": True})
@@ -108,6 +112,7 @@ async def test_h4_revoke_user_session_hash_matching(db_session):
         user_agent="TestAgent"
     )
     await db_session.commit()
+    await set_tenant_context(db_session, org_id)
 
     # Session exists and is not revoked
     assert session_row.session_token_hash == token_hash
@@ -117,6 +122,7 @@ async def test_h4_revoke_user_session_hash_matching(db_session):
     success = await revoke_user_session(db=db_session, session_id=session_row.id, user_id=user.id)
     assert success is True
     await db_session.commit()
+    await set_tenant_context(db_session, org_id)
 
     # Re-fetch session to verify DB status
     stmt = select(UserSession).where(UserSession.id == session_row.id)

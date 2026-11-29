@@ -15,6 +15,7 @@ from apps.api.auth import (
     security_scheme,
     PERMISSION_CATALOGUE
 )
+from services.database.session import set_tenant_context
 from services.database.models import User, Organization, Property, Agent, Conversation, ConversationStatus, UserRole
 
 PUBLIC_ROUTE_ALLOWLIST = {
@@ -99,11 +100,13 @@ async def test_h6_takeover_and_agent_creation_permissions(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         prop_id = str(uuid.uuid4())
         agent_id = str(uuid.uuid4())
         conv_id = str(uuid.uuid4())
 
         org = Organization(id=org_id, name="Test Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
+        await set_tenant_context(db_session, org_id)
         prop = Property(id=prop_id, organization_id=org_id, name="Test Prop")
         agent = Agent(id=agent_id, organization_id=org_id, property_id=prop_id, name="Test Agent", agent_type="CONCIERGE", status="ACTIVE")
         conv = Conversation(
@@ -133,6 +136,7 @@ async def test_h6_takeover_and_agent_creation_permissions(db_session):
         db_session.add(conv)
         db_session.add(viewer)
         await db_session.commit()
+        await set_tenant_context(db_session, org_id)
 
         token_viewer = create_access_token({"sub": viewer.id, "org_id": org_id, "role": "VIEWER", "is_login": True})
         await create_user_session(db=db_session, user_id=viewer.id, org_id=org_id, access_token=token_viewer)
@@ -164,6 +168,7 @@ async def test_h6_custom_roles_catalogue_and_hierarchy_enforcement(db_session):
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
         org = Organization(id=org_id, name="Test Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
+        await set_tenant_context(db_session, org_id)
 
         # Organization Admin user with roles:manage, but NOT billing:write
         admin = User(
@@ -179,6 +184,7 @@ async def test_h6_custom_roles_catalogue_and_hierarchy_enforcement(db_session):
         db_session.add(org)
         db_session.add(admin)
         await db_session.commit()
+        await set_tenant_context(db_session, org_id)
 
         token_admin = create_access_token({"sub": admin.id, "org_id": org_id, "role": "ORGANIZATION_ADMIN", "is_login": True})
         await create_user_session(db=db_session, user_id=admin.id, org_id=org_id, access_token=token_admin)

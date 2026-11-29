@@ -5,6 +5,7 @@ from httpx import AsyncClient, ASGITransport
 from apps.api.main import app
 from apps.api.config import Settings
 from apps.api.auth import create_access_token, hash_password
+from services.database.session import set_tenant_context
 from services.database.models import User, Organization, UserRole, UserSession, Subscription
 
 def test_h11_production_enforces_cookie_secure():
@@ -30,6 +31,7 @@ def test_h11_production_enforces_cookie_secure():
             WHATSAPP_VERIFY_TOKEN="e" * 16,
             WHATSAPP_API_KEY=None,
             CORS_ORIGINS=["https://app.concierge-ai.com"],
+            FRONTEND_BASE_URL="https://app.concierge-ai.com",
             EMAIL_SERVICE_PROVIDER="sendgrid",
             SENDGRID_API_KEY="SG.12345"
         )
@@ -41,6 +43,7 @@ async def test_h11_auth_cookies_and_csrf_token_issuance(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="Cookie Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
         pwd = "CookiePassword123!"
         user = User(
@@ -83,6 +86,7 @@ async def test_h11_csrf_double_submit_protection_on_mutating_requests(db_session
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="CSRF Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
         user = User(
             id=str(uuid.uuid4()),

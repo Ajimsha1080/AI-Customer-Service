@@ -6,6 +6,7 @@ from httpx import AsyncClient, ASGITransport
 from apps.api.main import app
 from apps.api.config import settings
 from apps.api.auth import create_access_token, hash_password
+from services.database.session import set_tenant_context
 from services.database.models import User, Organization, UserRole, Subscription
 
 @pytest.mark.asyncio
@@ -47,6 +48,7 @@ async def test_h13_stripe_billing_redirect_targets_enforcement(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="Redirect Test Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
         user = User(
             id=str(uuid.uuid4()),

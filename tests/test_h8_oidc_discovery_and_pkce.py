@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives import serialization
 from httpx import AsyncClient, ASGITransport
 
 from apps.api.main import app
+from services.database.session import set_tenant_context
 from apps.api.routers.sso import generate_sso_state
 from services.security.oidc_service import (
     validate_id_token,
@@ -132,6 +133,7 @@ async def test_h8_callback_pkce_code_exchange(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="OIDC Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
         sso_config = SSOConfig(
             id=str(uuid.uuid4()),

@@ -7,6 +7,7 @@ from passlib.hash import argon2
 
 from apps.api.main import app
 from apps.api.auth import hash_password, create_access_token
+from services.database.session import set_tenant_context
 from services.database.models import User, Organization, UserRole
 from services.security.encryption import encrypt_value
 
@@ -16,6 +17,7 @@ async def test_h10_recovery_codes_80_bits_argon2_hashed(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="MFA Hardened Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
         pwd = "SecureUserPassword123!"
         user = User(
@@ -57,6 +59,7 @@ async def test_h10_recovery_codes_80_bits_argon2_hashed(db_session):
             assert len(clean_code) >= 20
 
         # Check DB stores Argon2 hashes, not plain recovery codes
+        await set_tenant_context(db_session, org_id)
         await db_session.refresh(user)
         assert user.mfa_enabled is True
         for h in user.mfa_recovery_codes:
@@ -68,6 +71,7 @@ async def test_h10_lock_ticket_after_5_failures_and_rate_limit(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="MFA Lock Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
         pwd = "Password123!"
         totp_secret = pyotp.random_base32()
@@ -113,6 +117,7 @@ async def test_h10_block_totp_code_reuse(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="TOTP Reuse Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
         pwd = "Password123!"
         totp_secret = pyotp.random_base32()
@@ -163,6 +168,7 @@ async def test_h10_super_admin_mfa_mandatory_and_cannot_be_disabled(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="SuperAdmin MFA Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
         pwd = "SuperSecretPassword123!"
         totp_secret = pyotp.random_base32()

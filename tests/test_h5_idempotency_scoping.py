@@ -3,6 +3,7 @@ import uuid
 from httpx import AsyncClient, ASGITransport
 from apps.api.main import app
 from apps.api.auth import create_access_token, create_user_session
+from services.database.session import set_tenant_context
 from services.database.models import User, Organization, Property, UserRole
 
 @pytest.mark.asyncio
@@ -15,6 +16,7 @@ async def test_h5_idempotency_scoping_and_different_body_422(db_session):
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         # Create User 1 and Property 1
         org_id_1 = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id_1)
         prop_id_1 = str(uuid.uuid4())
         user_id_1 = str(uuid.uuid4())
         org1 = Organization(id=org_id_1, name="Org 1", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
@@ -31,9 +33,11 @@ async def test_h5_idempotency_scoping_and_different_body_422(db_session):
         db_session.add(org1)
         db_session.add(prop1)
         db_session.add(user1)
+        await db_session.flush()
 
         # Create User 2 and Property 2
         org_id_2 = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id_2)
         prop_id_2 = str(uuid.uuid4())
         user_id_2 = str(uuid.uuid4())
         org2 = Organization(id=org_id_2, name="Org 2", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
@@ -52,8 +56,11 @@ async def test_h5_idempotency_scoping_and_different_body_422(db_session):
         db_session.add(user2)
         await db_session.commit()
 
+        await set_tenant_context(db_session, org_id_1)
         token1 = create_access_token({"sub": user1.id, "org_id": org_id_1, "role": "admin", "is_login": True})
         await create_user_session(db=db_session, user_id=user1.id, org_id=org_id_1, access_token=token1)
+        await db_session.flush()
+        await set_tenant_context(db_session, org_id_2)
         token2 = create_access_token({"sub": user2.id, "org_id": org_id_2, "role": "admin", "is_login": True})
         await create_user_session(db=db_session, user_id=user2.id, org_id=org_id_2, access_token=token2)
         await db_session.commit()

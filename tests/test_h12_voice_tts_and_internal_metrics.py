@@ -4,6 +4,7 @@ from httpx import AsyncClient, ASGITransport
 
 from apps.api.main import app
 from apps.api.auth import create_access_token, hash_password, create_guest_session_token
+from services.database.session import set_tenant_context
 from services.database.models import User, Organization, UserRole, ApiKey, Agent, AgentStatus, AgentType, Property
 from services.common.redis_service import get_redis_client
 
@@ -30,6 +31,7 @@ async def test_h12_tts_authenticates_guest_token_and_meters_usage(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="TTS Meter Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
         prop = Property(id=str(uuid.uuid4()), organization_id=org_id, name="TTS Resort")
         agent = Agent(id=str(uuid.uuid4()), organization_id=org_id, property_id=prop.id, name="TTS Agent", status=AgentStatus.ACTIVE)
@@ -85,6 +87,10 @@ async def test_h12_metrics_internal_only_restriction(db_session):
 
         # 3. Super Admin from external IP succeeds
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
+        org_sa = Organization(id=org_id, name="Metrics SA Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
+        db_session.add(org_sa)
+        await db_session.flush()
         super_admin = User(
             id=str(uuid.uuid4()),
             organization_id=org_id,

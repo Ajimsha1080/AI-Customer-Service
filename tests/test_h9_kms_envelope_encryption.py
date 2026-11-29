@@ -13,6 +13,7 @@ from services.security.encryption import (
     encrypt_value,
     decrypt_value
 )
+from services.database.session import set_tenant_context
 from services.database.models import User, Organization, UserRole, SSOConfig, WebhookSubscription
 from services.integrations.webhooks import dispatch_customer_webhook
 
@@ -96,6 +97,7 @@ def test_h9_production_fails_without_kms():
     with pytest.raises(ValueError) as exc:
         Settings(
             ENVIRONMENT="production",
+            FRONTEND_BASE_URL="https://app.concierge-ai.com",
             KMS_PRIMARY_KEY_ID=None,
             SECRET_KEY="a" * 64,
             JWT_SECRET_KEY="b" * 64,
@@ -122,6 +124,7 @@ def test_h9_production_fails_without_kms():
 async def test_h9_mfa_secret_encrypted_at_rest(db_session):
     """H9: users.mfa_secret is encrypted at rest in DB and decrypted during TOTP verification."""
     org_id = str(uuid.uuid4())
+    await set_tenant_context(db_session, org_id)
     org = Organization(id=org_id, name="KMS MFA Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
     raw_totp_secret = pyotp.random_base32()
 
@@ -157,6 +160,7 @@ async def test_h9_mfa_secret_encrypted_at_rest(db_session):
 async def test_h9_webhook_secret_encrypted_at_rest(db_session):
     """H9: webhook_subscriptions.secret_encrypted is encrypted at rest and decrypted on dispatch."""
     org_id = str(uuid.uuid4())
+    await set_tenant_context(db_session, org_id)
     org = Organization(id=org_id, name="KMS Webhook Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
     raw_secret = "raw_webhook_hmac_secret_9999"
 

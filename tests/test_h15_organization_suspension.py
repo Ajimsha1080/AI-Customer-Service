@@ -5,6 +5,7 @@ from httpx import AsyncClient, ASGITransport
 
 from apps.api.main import app
 from apps.api.auth import create_access_token, hash_password
+from services.database.session import set_tenant_context
 from services.database.models import (
     User, Organization, UserRole, ApiKey, SCIMToken, Agent, AgentStatus, Property, SSOConfig
 )
@@ -17,6 +18,7 @@ async def test_h15_user_auth_and_api_key_blocked_for_suspended_org(db_session):
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         # Create a suspended organization
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="Suspended Tenant Inc", slug=f"slug-{uuid.uuid4().hex[:6]}", status="SUSPENDED")
         user = User(
             id=str(uuid.uuid4()),
@@ -39,6 +41,7 @@ async def test_h15_user_auth_and_api_key_blocked_for_suspended_org(db_session):
             is_active=True
         )
         db_session.add(org)
+        await db_session.flush()
         db_session.add(user)
         db_session.add(api_key)
         await db_session.commit()
@@ -65,9 +68,10 @@ async def test_h15_scim_and_sso_blocked_for_suspended_org(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="SCIM Suspended Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="SUSPENDED")
-        raw_scim_token = f"scim_{uuid.uuid4().hex}"
-        scim_hash = hashlib.sha256(raw_scim_token.encode("utf-8")).hexdigest()
+        raw_scim_token = f"scim_{uuid.uuid4().hex}_secret"
+        scim_hash = hash_password(raw_scim_token)
         scim_token = SCIMToken(
             id=str(uuid.uuid4()),
             organization_id=org_id,
@@ -98,6 +102,7 @@ async def test_h15_guest_chat_blocked_for_suspended_org(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="Hotel Suspended Group", slug=f"slug-{uuid.uuid4().hex[:6]}", status="SUSPENDED")
         prop = Property(id=str(uuid.uuid4()), organization_id=org_id, name="Grand Hotel")
         agent = Agent(

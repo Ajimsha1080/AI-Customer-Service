@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from jose import jwt, JWTError
 
 from apps.api.config import settings
-from services.database.session import get_db
+from services.database.session import get_db, set_tenant_context
+from services.database.rls_bootstrap import lookup_user_by_id
 from services.database.models import User, UserRole
 from services.database.audit import record_audit_log_async
 from services.security.encryption import encrypt_value, decrypt_value
@@ -195,6 +196,7 @@ async def enable_mfa(
         raw_recovery_codes.append(formatted_code)
         hashed_codes.append(hash_password(formatted_code))
 
+    current_user = await db.merge(current_user)
     current_user.mfa_secret = encrypt_value(secret_to_use, org_id=current_user.organization_id)
     current_user.mfa_enabled = True
     current_user.mfa_recovery_codes = hashed_codes
@@ -209,6 +211,7 @@ async def enable_mfa(
         details={"method": "TOTP"},
         db=db
     )
+    await db.commit()
 
     return {
         "message": "Multi-factor authentication successfully enabled. Store these recovery codes securely.",
@@ -243,6 +246,10 @@ async def verify_mfa_login(
             raise
         except Exception:
             pass
+
+    u_boot = await lookup_user_by_id(db, user_id)
+    if u_boot and u_boot.organization_id:
+        await set_tenant_context(db, u_boot.organization_id)
 
     stmt = select(User).where(User.id == user_id)
     res = await db.execute(stmt)

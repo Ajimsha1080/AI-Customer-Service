@@ -5,6 +5,7 @@ from httpx import AsyncClient, ASGITransport
 
 from apps.api.main import app
 from apps.api.auth import create_access_token, hash_password, create_special_token
+from services.database.session import set_tenant_context
 from services.database.models import User, Organization, UserRole, Subscription
 
 @pytest.mark.asyncio
@@ -13,6 +14,7 @@ async def test_h16_login_grace_window_and_expired_verification(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="Verify Test Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
         db_session.add(org)
 
@@ -81,6 +83,7 @@ async def test_h16_invites_and_billing_blocked_for_unverified_user(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(id=org_id, name="Billing Invite Org", slug=f"slug-{uuid.uuid4().hex[:6]}", status="active")
         sub = Subscription(id=str(uuid.uuid4()), organization_id=org_id, plan_name="ENTERPRISE", status="active")
         user = User(
@@ -129,6 +132,7 @@ async def test_h16_invites_and_billing_blocked_for_unverified_user(db_session):
         assert "EMAIL_NOT_VERIFIED" in res_portal.json()["detail"]
 
         # 4. Once verified, invitations and billing are unblocked
+        await set_tenant_context(db_session, org_id)
         user.email_verified = True
         await db_session.commit()
 

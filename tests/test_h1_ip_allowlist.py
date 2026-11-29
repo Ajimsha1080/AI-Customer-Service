@@ -2,7 +2,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from apps.api.main import app
 from services.database.models import User, Organization, UserRole
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from apps.api.auth import hash_password, create_access_token, is_ip_allowed
 
 @pytest.mark.asyncio
@@ -17,6 +17,7 @@ async def test_h1_ip_allowlist_trusted_proxy_and_spoof_prevention(prepare_db):
     - 'testclient' and 'localhost' have no special bypass in is_ip_allowed.
     """
     async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, "org_h1_test")
         test_org = Organization(
             id="org_h1_test",
             name="H1 IP Test Corp",

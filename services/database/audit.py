@@ -6,6 +6,7 @@ from typing import Optional, Dict, Any, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from services.database.models import AuditLog
+from services.database.session import set_tenant_context
 
 logger = logging.getLogger("hospitality_agent_cloud.audit")
 
@@ -97,6 +98,7 @@ async def record_audit_log_async(
     details_dict = details or {}
 
     if db:
+        await set_tenant_context(db, org_id)
         try:
             # Query the latest audit entry in the tenant chain
             stmt = (

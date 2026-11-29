@@ -62,6 +62,8 @@ class TracingAndLoggingMiddleware(BaseHTTPMiddleware):
 
         response.headers["X-Trace-ID"] = trace_id
         response.headers["X-Request-ID"] = request_id
+        if getattr(request.state, "is_support_impersonation", False):
+            response.headers["X-Support-Impersonation"] = "Active"
 
         log_record = {
             "timestamp": datetime.now(timezone.utc).isoformat(),

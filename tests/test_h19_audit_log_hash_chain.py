@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from apps.api.main import app
 from apps.api.auth import create_access_token, hash_password
+from services.database.session import set_tenant_context
 from services.database.models import User, Organization, UserRole, UserSession, AuditLog
 from services.database.audit import (
     record_audit_log_async, verify_audit_log_chain,
@@ -24,6 +25,7 @@ async def test_h19_audit_log_hash_chain_hmac_and_tamper_detection(db_session):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())
+        await set_tenant_context(db_session, org_id)
         org = Organization(
             id=org_id,
             name="Audit Integrity Hotel",
@@ -44,6 +46,7 @@ async def test_h19_audit_log_hash_chain_hmac_and_tamper_detection(db_session):
         )
         db_session.add(user)
         await db_session.commit()
+        await set_tenant_context(db_session, org_id)
 
         user_token = create_access_token({"sub": user.id, "email": user.email, "role": "OWNER", "org_id": org_id, "is_login": True})
         session = UserSession(
@@ -110,6 +113,7 @@ async def test_h19_audit_log_hash_chain_hmac_and_tamper_detection(db_session):
         assert data_intact["verified_count"] == 3
 
         # 3. Tamper with log2 details (e.g. attacker changes mfa_enforced to False directly in DB)
+        await set_tenant_context(db_session, org_id)
         log2.details_json = {"mfa_enforced": False}
         await db_session.commit()
 
@@ -122,6 +126,7 @@ async def test_h19_audit_log_hash_chain_hmac_and_tamper_detection(db_session):
         assert data_tampered["verified_count"] == 1  # Fails at index 1 (log2)
 
         # Restore log2 details and break chain link by modifying prev_hash on log3
+        await set_tenant_context(db_session, org_id)
         log2.details_json = {"mfa_enforced": True}
         log3.prev_hash = "v1:fake_broken_previous_hash_00000000000000000000000000000000"
         await db_session.commit()
