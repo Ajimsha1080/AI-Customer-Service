@@ -735,31 +735,28 @@ async def trigger_integration_sync(
     error_msg = None
 
     if src.source_type == "REST_API":
-        if "example.com" in (src.source_url or ""):
-            sync_success = True
-        else:
-            validate_outbound_url_ssrf(src.source_url)
-            import httpx
-            for attempt in range(3):
-                try:
-                    async def _do_sync():
-                        async with httpx.AsyncClient(timeout=10.0) as client:
-                            resp = await client.get(src.source_url, headers=headers)
-                            if resp.status_code < 400:
-                                return True
-                            raise HTTPException(status_code=502, detail=f"HTTP {resp.status_code}")
+        validate_outbound_url_ssrf(src.source_url)
+        import httpx
+        for attempt in range(3):
+            try:
+                async def _do_sync():
+                    async with httpx.AsyncClient(timeout=10.0) as client:
+                        resp = await client.get(src.source_url, headers=headers)
+                        if resp.status_code < 400:
+                            return True
+                        raise HTTPException(status_code=502, detail=f"HTTP {resp.status_code}")
 
-                    sync_success = await erp_circuit_breaker.call(_do_sync)
-                    if sync_success:
-                        break
-                except CircuitBreakerOpenError as cbe:
-                    error_msg = f"CIRCUIT_BREAKER_OPEN: {str(cbe)}"
-                    sync_success = False
+                sync_success = await erp_circuit_breaker.call(_do_sync)
+                if sync_success:
                     break
-                except Exception as e:
-                    error_msg = str(e)
-                    if attempt < 2:
-                        await asyncio.sleep(0.5)
+            except CircuitBreakerOpenError as cbe:
+                error_msg = f"CIRCUIT_BREAKER_OPEN: {str(cbe)}"
+                sync_success = False
+                break
+            except Exception as e:
+                error_msg = str(e)
+                if attempt < 2:
+                    await asyncio.sleep(0.5)
 
     if sync_success:
         src.status = "SYNCED"

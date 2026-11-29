@@ -1,10 +1,13 @@
 import uuid
+import logging
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from services.database.session import AsyncSessionLocal
 from services.database.models import UsageEvent, Subscription, Agent, Document, User
+
+logger = logging.getLogger("hospitality_agent_cloud.billing.metering")
 
 class UsageMeteringService:
     PLAN_LIMITS = {
@@ -302,12 +305,12 @@ class UsageMeteringService:
         sub_obj = None
         if session:
             try:
-                # Concurrency-safe row lock on Subscription
-                stmt = select(Subscription).where(Subscription.organization_id == organization_id).with_for_update()
+                # Non-blocking read: never hold FOR UPDATE across an LLM call
+                stmt = select(Subscription).where(Subscription.organization_id == organization_id)
                 res = await session.execute(stmt)
                 sub_obj = res.scalar_one_or_none()
             except Exception as e:
-                logger.warning(f"[Metering] Row lock failed, falling back: {e}")
+                logger.warning(f"[Metering] Subscription lookup failed, falling back: {e}")
 
         if not sub_obj:
             sub = await self.get_or_create_subscription_async(organization_id, db=session)

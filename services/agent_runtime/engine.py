@@ -135,7 +135,7 @@ class AgentRuntimeEngine:
         if enabled_tools:
             tool_schemas = [
                 s for s in tool_schemas
-                if s["function"]["name"] in enabled_tools or any(t in s["function"]["name"] for t in enabled_tools)
+                if s["function"]["name"] in enabled_tools
             ]
 
         messages = [
@@ -146,7 +146,19 @@ class AgentRuntimeEngine:
                 messages.append({"role": h["role"], "content": h["content"]})
         messages.append({"role": "user", "content": user_message})
 
-        target_model = model_name if "/" in model_name or "gpt" in model_name or "claude" in model_name else f"openai/{model_name}"
+        MODEL_REGISTRY = {
+            "gpt-4o": "openai/gpt-4o",
+            "gpt-4o-mini": "openai/gpt-4o-mini",
+            "sarvam-2b": "openai/sarvam-2b",
+            "sarvam-m": "openai/sarvam-m",
+            "claude-3-5-sonnet": "anthropic/claude-3-5-sonnet-20240620",
+            "gemini-1.5-flash": "gemini/gemini-1.5-flash",
+            "gemini-1.5-pro": "gemini/gemini-1.5-pro",
+        }
+        target_model = MODEL_REGISTRY.get(
+            model_name,
+            model_name if "/" in model_name else MODEL_REGISTRY.get(settings.DEFAULT_LLM_MODEL, f"openai/{settings.DEFAULT_LLM_MODEL}"),
+        )
         agent_status = "AI_ACTIVE"
         final_text = None
         total_tokens_used = 0

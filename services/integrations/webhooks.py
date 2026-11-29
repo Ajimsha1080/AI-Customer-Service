@@ -201,3 +201,20 @@ async def deliver_org_webhook_event(
             log = await dispatch_customer_webhook(db, sub, event_type, payload_data)
             logs.append(log)
     return logs
+
+
+async def enqueue_org_webhook_event(
+    organization_id: str,
+    event_type: str,
+    payload_data: Dict[str, Any],
+) -> str:
+    """Enqueues outbound webhook delivery via the Redis worker queue."""
+    from services.tasks.worker import enqueue_task
+    return await enqueue_task(
+        task_name="deliver_webhook",
+        payload={
+            "organization_id": organization_id,
+            "event_type": event_type,
+            "payload_data": payload_data,
+        },
+    )

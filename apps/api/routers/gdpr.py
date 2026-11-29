@@ -361,6 +361,7 @@ async def export_tenant_bundle(
 class RetentionPurgeRequest(BaseModel):
     retention_days: Optional[int] = 90
     legal_hold: bool = False
+    async_mode: bool = False
 
 @router.post("/retention/purge")
 async def execute_retention_purge_endpoint(
@@ -369,10 +370,22 @@ async def execute_retention_purge_endpoint(
     current_user: User = Depends(require_permission("org:write")),
     db: AsyncSession = Depends(get_db)
 ):
-    """Executes audited data retention purge honoring legal hold and recording cryptographic erasure proof."""
+    """Executes or enqueues audited data retention purge honoring legal hold."""
     target_org = organization_id or current_user.organization_id
     if current_user.organization_id != target_org and current_user.role != "SUPER_ADMIN":
         raise HTTPException(status_code=403, detail="Forbidden: Cannot purge another organization's data.")
+
+    if req.async_mode:
+        from services.tasks.worker import enqueue_task
+        task_id = await enqueue_task(
+            task_name="purge_retention",
+            payload={
+                "organization_id": target_org,
+                "days": req.retention_days or 90,
+                "legal_hold": req.legal_hold,
+            },
+        )
+        return {"status": "ENQUEUED", "task_id": task_id, "organization_id": target_org}
 
     from services.compliance.retention_purger import retention_purger
     res = await retention_purger.execute_retention_purge(

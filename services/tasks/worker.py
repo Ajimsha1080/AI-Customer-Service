@@ -204,12 +204,28 @@ async def async_purge_retention_data(payload: Dict[str, Any]) -> Dict[str, Any]:
             return {"status": "completed", "total_purged_conversations": total_convs, "total_purged_messages": total_msgs}
 
 
+async def async_deliver_webhook(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Background task: delivers outbound webhook event for an organization via worker."""
+    org_id = payload.get("organization_id")
+    event_type = payload.get("event_type")
+    data = payload.get("payload_data", {})
+    from services.database.session import AsyncSessionLocal, set_tenant_context
+    from services.integrations.webhooks import deliver_org_webhook_event
+
+    async with AsyncSessionLocal() as session:
+        if org_id:
+            await set_tenant_context(session, org_id)
+        logs = await deliver_org_webhook_event(session, org_id, event_type, data)
+    return {"status": "COMPLETED", "delivered_count": len(logs)}
+
+
 TASK_REGISTRY = {
     "ingest_document": async_ingest_and_embed_document,
     "sync_integration": async_sync_integration,
     "send_notification": async_send_notification,
     "rollup_usage": async_rollup_usage_events,
-    "purge_retention": async_purge_retention_data
+    "purge_retention": async_purge_retention_data,
+    "deliver_webhook": async_deliver_webhook,
 }
 
 

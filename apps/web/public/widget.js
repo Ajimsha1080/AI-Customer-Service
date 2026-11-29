@@ -5,7 +5,8 @@
 (function () {
   const currentScript = document.currentScript || Array.from(document.querySelectorAll('script')).pop();
   const agentKey = currentScript ? (currentScript.getAttribute('data-agent-key') || currentScript.getAttribute('data-agent-id') || '') : '';
-  const apiBase = currentScript ? (currentScript.getAttribute('data-api-base') || 'http://localhost:8000') : 'http://localhost:8000';
+  const scriptOrigin = (currentScript && currentScript.src) ? new URL(currentScript.src, window.location.href).origin : window.location.origin;
+  const apiBase = (currentScript && currentScript.getAttribute('data-api-base')) || scriptOrigin;
 
   const sessionConvKey = agentKey ? `hac_conv_${agentKey}` : 'hac_conv_default';
   const sessionTokenKey = agentKey ? `hac_token_${agentKey}` : 'hac_token_default';

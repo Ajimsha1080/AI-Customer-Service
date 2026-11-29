@@ -227,6 +227,10 @@ class Settings(BaseSettings):
             raise ValueError("CRITICAL SECURITY RISK: REDIS_URL must be configured in production!")
         if not self.CORS_ORIGINS or "*" in self.CORS_ORIGINS:
             raise ValueError("CRITICAL SECURITY RISK: CORS_ORIGINS must be explicitly configured in production without wildcards!")
+        if any("localhost" in o.lower() or "127.0.0.1" in o.lower() for o in self.CORS_ORIGINS):
+            raise ValueError("CRITICAL SECURITY RISK: CORS_ORIGINS cannot contain localhost or 127.0.0.1 in production!")
+        if not self.FRONTEND_BASE_URL or "localhost" in self.FRONTEND_BASE_URL.lower() or "127.0.0.1" in self.FRONTEND_BASE_URL.lower():
+            raise ValueError("CRITICAL SECURITY RISK: FRONTEND_BASE_URL cannot default to localhost or 127.0.0.1 in production!")
         if self.EMAIL_SERVICE_PROVIDER.lower() in ("console", _kw, "dummy"):
             raise ValueError("CRITICAL SECURITY RISK: EMAIL_SERVICE_PROVIDER cannot be 'console' or placeholder in production!")
 

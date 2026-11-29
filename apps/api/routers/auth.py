@@ -652,7 +652,7 @@ async def forgot_password(request: Request, req: ForgotPasswordRequest, db: Asyn
             template_name="password_reset",
             template_context={
                 "name": user.full_name,
-                "reset_url": f"http://localhost:3002/reset-password?token={reset_token}"
+                "reset_url": f"{settings.FRONTEND_BASE_URL.rstrip('/')}/reset-password?token={reset_token}"
             }
         )
     else:
