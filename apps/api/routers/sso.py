@@ -228,6 +228,7 @@ async def initiate_sso_login(
     db: AsyncSession = Depends(get_db)
 ):
     """Initiates SSO redirect flow for an organization with PKCE, nonce, and InResponseTo tracking."""
+    await set_tenant_context(db, org_id)
     stmt = select(SSOConfig).where(SSOConfig.organization_id == org_id)
     res = await db.execute(stmt)
     config = res.scalar_one_or_none()

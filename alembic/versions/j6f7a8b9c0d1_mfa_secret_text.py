@@ -16,8 +16,10 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.alter_column("users", "mfa_secret", type_=sa.Text(), existing_type=sa.String(length=255), existing_nullable=True)
+    if op.get_bind().dialect.name == "postgresql":
+        op.alter_column("users", "mfa_secret", type_=sa.Text(), existing_type=sa.String(length=255), existing_nullable=True)
 
 
 def downgrade() -> None:
-    op.alter_column("users", "mfa_secret", type_=sa.String(length=255), existing_type=sa.Text(), existing_nullable=True)
+    if op.get_bind().dialect.name == "postgresql":
+        op.alter_column("users", "mfa_secret", type_=sa.String(length=255), existing_type=sa.Text(), existing_nullable=True)

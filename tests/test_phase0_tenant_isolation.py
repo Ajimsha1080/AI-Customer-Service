@@ -76,7 +76,7 @@ def test_invalid_agent_type_returns_400(client, org_a_owner_headers):
         headers=org_a_owner_headers,
         json={
             "organization_id": "org_azure_group",
-            "property_id": "prop_123",
+            "property_id": "prop_azure_palm_resort",
             "name": "Broken Agent",
             "agent_type": "INVALID_EXPLODING_TYPE"
         }

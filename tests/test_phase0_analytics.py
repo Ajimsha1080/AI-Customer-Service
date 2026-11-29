@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from apps.api.main import app
-from services.database.session import AsyncSessionLocal
+from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import (
     User, Organization, Property, Agent, Conversation, Message, UsageEvent, ConversationStatus
 )
@@ -32,6 +32,7 @@ async def test_analytics_computation_and_no_500_with_seeded_conversations():
     headers = {"Authorization": f"Bearer {token}"}
 
     async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, org_id)
         # Seed a property
         prop = Property(
             id=str(uuid.uuid4()),

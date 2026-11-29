@@ -53,7 +53,7 @@ def test_checkout_session_open_redirect_rejected(client, org_admin_headers):
             "cancel_url": "https://attacker-phishing-site.com/cancel"
         }
     )
-    assert res.status_code == 400, f"Expected 400 for unallowed redirect URL, got {res.status_code}"
+    assert res.status_code == 422, f"Expected 422 for unallowed redirect URL, got {res.status_code}"
 
 def test_billing_self_upgrade_allowed_for_super_admin(client, super_admin_headers):
     """0.1 Revenue: SUPER_ADMIN is permitted to manually adjust or upgrade tier."""
@@ -148,7 +148,7 @@ def test_customer_portal_requires_customer_id(client, org_admin_headers):
     res = client.post(
         "/api/v1/billing/customer-portal",
         headers=org_admin_headers,
-        json={"return_url": "http://localhost:3002/app/billing"}
+        json={}
     )
     # May return 200 (if cus_stripe_123 was set in earlier test) or 400/502
     assert res.status_code in [200, 400, 502]

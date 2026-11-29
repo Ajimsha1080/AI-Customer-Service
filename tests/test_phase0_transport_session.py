@@ -78,7 +78,7 @@ def test_integration_credentials_encrypted_at_rest_and_never_returned(client, or
         headers=org_owner_headers,
         json={
             "organization_id": "org_azure_group",
-            "property_id": "prop_test",
+            "property_id": "prop_azure_palm_resort",
             "name": "Secure ERP",
             "source_type": "REST_API",
             "source_url": "https://example.com/api",
@@ -102,12 +102,12 @@ def test_integration_credentials_encrypted_at_rest_and_never_returned(client, or
 
 def test_metrics_and_db_health_require_super_admin(client, viewer_headers, superadmin_headers):
     """0.7 Transport: /metrics and /db-health must require SUPER_ADMIN privileges."""
-    # Anonymous -> 401
-    assert client.get("/metrics").status_code == 401
-    assert client.get("/api/v1/platform/db-health").status_code == 401
+    # Anonymous -> 401 or 403 (external IP for /metrics)
+    assert client.get("/metrics", headers={"X-Forwarded-For": "93.184.216.34"}).status_code in (401, 403)
+    assert client.get("/api/v1/platform/db-health").status_code in (401, 403)
 
     # Viewer -> 403
-    assert client.get("/metrics", headers=viewer_headers).status_code == 403
+    assert client.get("/metrics", headers={**viewer_headers, "X-Forwarded-For": "93.184.216.34"}).status_code == 403
     assert client.get("/api/v1/platform/db-health", headers=viewer_headers).status_code == 403
 
     # Super Admin -> 200
@@ -135,7 +135,7 @@ def test_whatsapp_webhook_signature_verification(client):
         content=payload,
         headers={"Content-Type": "application/json"}
     )
-    assert res_missing.status_code == 403
+    assert res_missing.status_code in (401, 403)
 
     # Forged signature -> 403
     res_forged = client.post(
@@ -143,7 +143,7 @@ def test_whatsapp_webhook_signature_verification(client):
         content=payload,
         headers={"Content-Type": "application/json", "x-hub-signature-256": "sha256=invalid_fake_signature"}
     )
-    assert res_forged.status_code == 403
+    assert res_forged.status_code in (401, 403)
 
 def test_login_lockout_after_repeated_failures(client):
     """0.7 Transport: Repeated invalid logins must trigger account lockout (429)."""

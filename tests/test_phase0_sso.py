@@ -266,6 +266,23 @@ async def test_oidc_authorization_flow_with_pkce_and_nonce():
     state_payload = decode_sso_state(state)
     nonce = state_payload["nonce"]
 
+    # Generate RS256 keypair and JWKS for OIDC ID token verification (H8)
+    from unittest.mock import AsyncMock, patch
+    from jose.jwk import RSAKey
+    oidc_priv_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    oidc_priv_pem = oidc_priv_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode()
+    oidc_pub_pem = oidc_priv_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode()
+    jwk_dict = RSAKey(key=oidc_pub_pem, algorithm="RS256").to_dict()
+    jwk_dict["kid"] = "phase0-kid-1"
+    test_jwks = {"keys": [jwk_dict]}
+
     # Generate signed ID token from IdP
     now = datetime.now(timezone.utc)
     id_token_payload = {
@@ -278,25 +295,37 @@ async def test_oidc_authorization_flow_with_pkce_and_nonce():
         "email": f"oidc_employee@{domain}",
         "name": "OIDC Employee"
     }
-    signed_id_token = jwt.encode(id_token_payload, client_secret, algorithm="HS256")
-
-    # TEST A: Valid OIDC callback
-    cb_res = client.post("/api/v1/auth/sso/oidc/callback", json={
-        "code": signed_id_token,
-        "state": state
-    })
-    assert cb_res.status_code == 200
-    cb_data = cb_res.json()
-    assert cb_data["user"]["email"] == f"oidc_employee@{domain}"
-    assert cb_data["user"]["organization_id"] == org_id
-    assert "access_token" in cb_data
-
-    # TEST B: Invalid nonce in ID token -> 401
+    signed_id_token = jwt.encode(id_token_payload, oidc_priv_pem, algorithm="RS256", headers={"kid": "phase0-kid-1"})
     bad_nonce_payload = dict(id_token_payload, nonce="tampered_nonce")
-    bad_nonce_token = jwt.encode(bad_nonce_payload, client_secret, algorithm="HS256")
-    bad_res = client.post("/api/v1/auth/sso/oidc/callback", json={
-        "code": bad_nonce_token,
-        "state": state
-    })
-    assert bad_res.status_code == 401
-    assert "nonce mismatch" in bad_res.json()["detail"].lower()
+    bad_nonce_token = jwt.encode(bad_nonce_payload, oidc_priv_pem, algorithm="RS256", headers={"kid": "phase0-kid-1"})
+
+    with patch("apps.api.routers.sso.fetch_oidc_discovery", new_callable=AsyncMock) as mock_disc, \
+         patch("apps.api.routers.sso.exchange_code_for_tokens", new_callable=AsyncMock) as mock_exchange, \
+         patch("apps.api.routers.sso.fetch_jwks", new_callable=AsyncMock) as mock_jwks:
+        mock_disc.return_value = {
+            "token_endpoint": f"{issuer}/oauth/token",
+            "jwks_uri": f"{issuer}/jwks",
+            "issuer": issuer,
+        }
+        mock_jwks.return_value = test_jwks
+
+        # TEST A: Valid OIDC callback
+        mock_exchange.return_value = {"id_token": signed_id_token, "access_token": "at_phase0"}
+        cb_res = client.post("/api/v1/auth/sso/oidc/callback", json={
+            "code": "auth_code_valid",
+            "state": state
+        })
+        assert cb_res.status_code == 200
+        cb_data = cb_res.json()
+        assert cb_data["user"]["email"] == f"oidc_employee@{domain}"
+        assert cb_data["user"]["organization_id"] == org_id
+        assert "access_token" in cb_data
+
+        # TEST B: Invalid nonce in ID token -> 401
+        mock_exchange.return_value = {"id_token": bad_nonce_token, "access_token": "at_phase0_bad"}
+        bad_res = client.post("/api/v1/auth/sso/oidc/callback", json={
+            "code": "auth_code_bad_nonce",
+            "state": state
+        })
+        assert bad_res.status_code == 401
+        assert "nonce" in bad_res.json()["detail"].lower()

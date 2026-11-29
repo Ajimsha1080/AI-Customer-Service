@@ -6,7 +6,7 @@ from jose import jwt
 
 from apps.api.main import app
 from apps.api.config import settings
-from apps.api.auth import create_access_token
+from apps.api.auth import create_access_token, create_special_token
 
 client = TestClient(app)
 
@@ -53,7 +53,9 @@ async def test_password_reset_flow_end_to_end_and_single_use():
     user_id = reg.json()["user"]["id"]
 
     # Issue password reset token
-    reset_token = create_access_token(
+    reset_token = create_special_token(
+        "password_reset",
+        "password_reset",
         {"sub": user_id, "email": email, "scope": "password_reset", "jti": uuid.uuid4().hex},
         expires_delta=timedelta(hours=1)
     )
@@ -96,7 +98,9 @@ async def test_password_reset_expired_token_rejected():
     user_id = reg.json()["user"]["id"]
 
     # Generate expired token
-    expired_token = create_access_token(
+    expired_token = create_special_token(
+        "password_reset",
+        "password_reset",
         {"sub": user_id, "email": email, "scope": "password_reset", "jti": uuid.uuid4().hex},
         expires_delta=timedelta(seconds=-10)
     )
@@ -121,7 +125,9 @@ async def test_email_verification_flow_and_single_use():
     user_id = reg.json()["user"]["id"]
 
     # Issue email verification token
-    verify_token = create_access_token(
+    verify_token = create_special_token(
+        "email_verify",
+        "email_verify",
         {"sub": user_id, "email": email, "scope": "email_verification"},
         expires_delta=timedelta(hours=24)
     )

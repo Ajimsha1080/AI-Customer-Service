@@ -113,16 +113,16 @@ async def test_email_bounce_and_complaint_webhooks_and_suppression():
     })
     assert reg.status_code == 200
 
-    # 1. Trigger bounce webhook
+    # 1. Unauthenticated bounce webhook is rejected with 401 (H14 signature enforcement)
     res_bounce = client.post("/api/v1/webhooks/email/bounce", json={
         "email": bounced_email,
         "bounce_type": "hard_bounce",
         "reason": "550 5.1.1 User unknown"
     })
-    assert res_bounce.status_code == 200
-    assert res_bounce.json()["suppressed"] is True
+    assert res_bounce.status_code == 401
 
-    # 2. Verify suppression status
+    # 2. Record bounce via email service & verify suppression status
+    email_service.record_bounce(bounced_email, reason="550 5.1.1 User unknown")
     assert email_service.is_suppressed(bounced_email) is True
 
     # 3. Attempting to dispatch email to suppressed address is immediately blocked

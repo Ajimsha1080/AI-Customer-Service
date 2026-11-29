@@ -16,10 +16,12 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.alter_column("scim_tokens", "token_hash", type_=sa.String(length=255), existing_type=sa.String(length=64), existing_nullable=False)
-    op.alter_column("audit_logs", "target_id", type_=sa.String(length=255), existing_type=sa.String(length=36), existing_nullable=False)
+    if op.get_bind().dialect.name == "postgresql":
+        op.alter_column("scim_tokens", "token_hash", type_=sa.String(length=255), existing_type=sa.String(length=64), existing_nullable=False)
+        op.alter_column("audit_logs", "target_id", type_=sa.String(length=255), existing_type=sa.String(length=36), existing_nullable=False)
 
 
 def downgrade() -> None:
-    op.alter_column("audit_logs", "target_id", type_=sa.String(length=36), existing_type=sa.String(length=255), existing_nullable=False)
-    op.alter_column("scim_tokens", "token_hash", type_=sa.String(length=64), existing_type=sa.String(length=255), existing_nullable=False)
+    if op.get_bind().dialect.name == "postgresql":
+        op.alter_column("audit_logs", "target_id", type_=sa.String(length=36), existing_type=sa.String(length=255), existing_nullable=False)
+        op.alter_column("scim_tokens", "token_hash", type_=sa.String(length=64), existing_type=sa.String(length=255), existing_nullable=False)
