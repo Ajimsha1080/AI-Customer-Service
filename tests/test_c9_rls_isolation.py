@@ -48,6 +48,10 @@ async def test_c9_tenant_isolation_on_all_tenant_tables(prepare_db):
         # Seed organizations
         session.add(Organization(id=org_a, name="Tenant A", slug=f"slug-{org_a}", status="active"))
         session.add(Organization(id=org_b, name="Tenant B", slug=f"slug-{org_b}", status="active"))
+        await session.flush()
+
+        # Bind Tenant B context before seeding Tenant B rows (RLS WITH CHECK enforced)
+        await set_tenant_context(session, org_b)
 
         # Seed rows for Tenant B across all required tables
         prop_b = Property(id=f"prop_{uuid.uuid4().hex[:6]}", organization_id=org_b, name="Prop B")
@@ -64,9 +68,13 @@ async def test_c9_tenant_isolation_on_all_tenant_tables(prepare_db):
         session.add(UserSession(id=f"sess_{uuid.uuid4().hex[:6]}", user_id=user_b.id, organization_id=org_b, session_token_hash=f"hash_{uuid.uuid4().hex}", expires_at=datetime.now(timezone.utc) + timedelta(days=7)))
         session.add(CustomRole(id=f"role_{uuid.uuid4().hex[:6]}", organization_id=org_b, name="Custom B", permissions=["org:read"]))
         session.add(ApiKey(id=f"key_{uuid.uuid4().hex[:6]}", organization_id=org_b, name="Key B", key_prefix="hac_test", key_hash=f"khash_{uuid.uuid4().hex}"))
-        session.add(WebhookSubscription(id=f"wh_{uuid.uuid4().hex[:6]}", organization_id=org_b, endpoint_url="https://example.com/webhook", secret_encrypted="enc_sec", events=["agent.turn"]))
-        session.add(WebhookDeliveryLog(id=f"log_{uuid.uuid4().hex[:6]}", subscription_id=f"wh_fake", organization_id=org_b, event_type="agent.turn"))
-        session.add(VoiceSession(id=f"vs_{uuid.uuid4().hex[:6]}", conversation_id=f"conv_fake", organization_id=org_b, property_id=prop_b.id, agent_id=agt_b.id, duration_seconds=30))
+        wh_b = WebhookSubscription(id=f"wh_{uuid.uuid4().hex[:6]}", organization_id=org_b, endpoint_url="https://example.com/webhook", secret_encrypted="enc_sec", events=["agent.turn"])
+        session.add(wh_b)
+        conv_b = Conversation(id=f"conv_{uuid.uuid4().hex[:6]}", organization_id=org_b, property_id=prop_b.id, agent_id=agt_b.id, channel="web_widget")
+        session.add(conv_b)
+        await session.flush()
+        session.add(WebhookDeliveryLog(id=f"log_{uuid.uuid4().hex[:6]}", subscription_id=wh_b.id, organization_id=org_b, event_type="agent.turn"))
+        session.add(VoiceSession(id=f"vs_{uuid.uuid4().hex[:6]}", conversation_id=conv_b.id, organization_id=org_b, property_id=prop_b.id, agent_id=agt_b.id, duration_seconds=30))
         session.add(SSOConfig(id=f"sso_{uuid.uuid4().hex[:6]}", organization_id=org_b, provider_type="SAML"))
         session.add(SCIMToken(id=f"scim_{uuid.uuid4().hex[:6]}", organization_id=org_b, name="SCIM B", token_hash=f"scim_hash_{uuid.uuid4().hex}"))
         await session.commit()
