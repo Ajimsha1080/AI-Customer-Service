@@ -17,6 +17,15 @@ from apps.api.auth import hash_password
 @pytest_asyncio.fixture(autouse=True, scope="function")
 async def prepare_db():
     """Ensure DB schema and clean test fixtures exist for tests."""
+    # Reset Redis test state (rate-limit keys, lockouts) between tests so suite runs do not bleed 429s
+    try:
+        from services.common.redis_service import get_redis_client
+        r = await get_redis_client()
+        if r:
+            await r.flushdb()
+    except Exception:
+        pass
+
     if "sqlite" in str(engine.url):
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

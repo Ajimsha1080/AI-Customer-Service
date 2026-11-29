@@ -77,6 +77,8 @@ async def test_document_upload_quota_enforcement(api_client, auth_headers):
     api_client.post("/api/v1/billing/subscription/upgrade", headers=auth_headers, json={"plan_name": "STARTER"})
 
     async with AsyncSessionLocal() as session:
+        from services.database.session import set_tenant_context
+        await set_tenant_context(session, "org_azure_group")
         await session.execute(delete(Document).where(Document.organization_id == "org_azure_group"))
         # Seed 10 dummy documents for org_azure_group
         for i in range(10):
@@ -112,7 +114,9 @@ async def test_document_upload_quota_enforcement(api_client, auth_headers):
 @pytest.mark.asyncio
 async def test_usage_event_db_persistence(api_client):
     """Phase 4 Requirement: Meter usage on every agent turn and record UsageEvent in database."""
+    from services.database.session import set_tenant_context
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, "org_azure_group")
         count_before = (await session.execute(
             select(func.count(UsageEvent.id)).where(UsageEvent.organization_id == "org_azure_group")
         )).scalar() or 0
@@ -128,6 +132,7 @@ async def test_usage_event_db_persistence(api_client):
     assert res.status_code == 200
 
     async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, "org_azure_group")
         count_after = (await session.execute(
             select(func.count(UsageEvent.id)).where(UsageEvent.organization_id == "org_azure_group")
         )).scalar() or 0
