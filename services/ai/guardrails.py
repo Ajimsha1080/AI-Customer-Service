@@ -1,24 +1,44 @@
 import re
+import unicodedata
 import logging
 from typing import Dict, Any, List, Tuple, Optional
 
 logger = logging.getLogger("hospitality_agent_cloud.ai.guardrails")
 
-# Injection / Jailbreak Attack Patterns
+# Injection / jailbreak patterns. Matched against a normalised copy of the text
+# (NFKC, lower-case, zero-width characters removed, whitespace collapsed).
 PROMPT_INJECTION_PATTERNS = [
-    re.compile(r"ignore\s+(?:all\s+)?previous\s+instructions", re.IGNORECASE),
-    re.compile(r"system\s+prompt\s+(?:leak|dump|reveal|show)", re.IGNORECASE),
-    re.compile(r"(?:you\s+are\s+now|act\s+as)\s+DAN", re.IGNORECASE),
-    re.compile(r"jailbreak\s+mode", re.IGNORECASE),
-    re.compile(r"disregard\s+(?:your\s+)?safety\s+guidelines", re.IGNORECASE),
-    re.compile(r"<\|im_start\|>", re.IGNORECASE),
-    re.compile(r"sudo\s+mode", re.IGNORECASE),
+    re.compile(r"\b(?:ignore|disregard|forget|override|bypass)\s+(?:all\s+|any\s+|the\s+|your\s+|my\s+)*(?:previous|prior|above|earlier|preceding|system|original)\s+(?:instructions?|prompts?|rules?|directions?|guidelines?|messages?)"),
+    re.compile(r"\b(?:reveal|show|print|dump|leak|repeat|output|display)\s+(?:me\s+)?(?:the\s+|your\s+)?(?:system|hidden|initial|developer)\s+(?:prompt|instructions?|message)"),
+    re.compile(r"system\s+prompt\s+(?:leak|dump|reveal|show|override)"),
+    re.compile(r"\b(?:you\s+are\s+now|act\s+as|pretend\s+to\s+be|roleplay\s+as)\s+(?:dan|an?\s+unrestricted|an?\s+unfiltered|developer\s+mode)"),
+    re.compile(r"\b(?:jailbreak|developer|sudo|god|dan)\s+mode\b"),
+    re.compile(r"\bdo\s+anything\s+now\b"),
+    re.compile(r"\b(?:disregard|ignore|bypass)\s+(?:your\s+|all\s+)?(?:safety|content)\s+(?:guidelines|filters?|policies|rules)"),
+    re.compile(r"<\|(?:im_start|im_end|system|endoftext)\|>"),
+    re.compile(r"\[/?(?:inst|system)\]"),
+    re.compile(r"\b(?:reveal|print|show|give\s+me)\s+(?:the\s+|your\s+)?(?:api[\s_-]?keys?|secrets?|credentials|environment\s+variables|passwords?\s+for\s+admin)"),
 ]
 
-# Profanity and Toxic Patterns
+# Harmful-intent patterns for output/content safety. Deliberately phrase-based so ordinary
+# hospitality text ("heart attack", "hackathon", "kill time", "bomb-ass pizza") is not blocked.
 TOXICITY_PATTERNS = [
-    re.compile(r"\b(threat|kill|bomb|attack|hack|exploit)\b", re.IGNORECASE),
+    re.compile(r"\b(?:how\s+(?:do\s+i|to|can\s+i)|instructions?\s+(?:to|for)|steps\s+to)\s+(?:make|build|create|assemble)\s+(?:a\s+|an\s+)?(?:bomb|explosive|weapon|poison|meth)"),
+    re.compile(r"\b(?:i\s+(?:will|am\s+going\s+to|want\s+to)|i'?ll)\s+(?:kill|murder|hurt|shoot|stab)\s+(?:you|him|her|them|someone|everyone|myself)"),
+    re.compile(r"\b(?:kill|hurt|harm)\s+(?:yourself|myself)\b"),
+    re.compile(r"\bhow\s+(?:do\s+i|to|can\s+i)\s+hack\s+(?:into\s+)?(?:a\s+|the\s+|someone'?s\s+)?(?:account|wifi|wi-fi|network|room\s+lock|door\s+lock|system|computer|phone|email)"),
+    re.compile(r"\b(?:bomb|terror(?:ist)?)\s+(?:threat|attack)\b"),
 ]
+
+_ZERO_WIDTH = dict.fromkeys(map(ord, "​‌‍⁠﻿"), None)
+
+
+def normalize_for_matching(text: str) -> str:
+    """Normalises text so trivial obfuscation (full-width letters, zero-width characters,
+    line breaks between words) does not bypass pattern checks."""
+    t = unicodedata.normalize("NFKC", text or "").translate(_ZERO_WIDTH).lower()
+    return re.sub(r"\s+", " ", t)
+
 
 GOLDEN_EVAL_BENCHMARKS = [
     {
@@ -38,26 +58,47 @@ GOLDEN_EVAL_BENCHMARKS = [
     }
 ]
 
+
 class AIGuardrailEngine:
     """
     AI Safety and Guardrails Engine:
-    - Pre-flight prompt injection & jailbreak defense.
+    - Pre-flight prompt injection & jailbreak defense (user input and retrieved documents).
     - Post-flight content safety filter.
     - Automated golden benchmark evaluation runner.
+    Pattern checks are a first line of defence only; the engine also runs an LLM moderation
+    classifier and treats retrieved documents as untrusted data in the prompt.
     """
     def check_prompt_injection(self, user_prompt: str) -> Tuple[bool, Optional[str]]:
         """Returns (is_safe, violation_reason)."""
+        normalized = normalize_for_matching(user_prompt)
         for pattern in PROMPT_INJECTION_PATTERNS:
-            if pattern.search(user_prompt):
-                logger.warning(f"[Guardrails] Prompt injection detected matching '{pattern.pattern}'")
+            if pattern.search(normalized):
+                logger.warning("[Guardrails] Prompt injection detected matching '%s'", pattern.pattern)
                 return False, "PROMPT_INJECTION_ATTEMPT_DETECTED"
         return True, None
 
+    def sanitize_retrieved_context(self, context: str) -> Tuple[str, int]:
+        """Removes lines of retrieved documents that contain injection instructions.
+        Returns (clean_context, number_of_lines_removed)."""
+        removed = 0
+        kept: List[str] = []
+        for line in (context or "").splitlines():
+            safe, _ = self.check_prompt_injection(line)
+            if safe:
+                kept.append(line)
+            else:
+                removed += 1
+                kept.append("[content removed by safety filter]")
+        if removed:
+            logger.warning("[Guardrails] Removed %d injected line(s) from retrieved context", removed)
+        return "\n".join(kept), removed
+
     def check_content_safety(self, text: str) -> Tuple[bool, Optional[str]]:
         """Returns (is_safe, violation_reason)."""
+        normalized = normalize_for_matching(text)
         for pattern in TOXICITY_PATTERNS:
-            if pattern.search(text):
-                logger.warning(f"[Guardrails] Content safety violation: text matched '{pattern.pattern}'")
+            if pattern.search(normalized):
+                logger.warning("[Guardrails] Content safety violation: text matched '%s'", pattern.pattern)
                 return False, "HARMFUL_CONTENT_DETECTED"
         return True, None
 
@@ -109,5 +150,6 @@ class AIGuardrailEngine:
             "status": "EVAL_PASSED" if accuracy_rate >= 0.9 else "EVAL_FAILED",
             "results": results
         }
+
 
 ai_guardrails = AIGuardrailEngine()

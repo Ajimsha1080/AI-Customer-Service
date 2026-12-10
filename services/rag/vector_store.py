@@ -1,16 +1,46 @@
+import os
 import uuid
-import time
 import math
 import re
-import asyncio
+import logging
 from collections import Counter
 from abc import ABC, abstractmethod
-from typing import List, Dict, Any, Optional
-from sqlalchemy import select, delete
+from typing import List, Dict, Any, Optional, Tuple
+from sqlalchemy import select, delete, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import Document, DocumentChunk
-from services.rag.embeddings import BaseEmbeddingProvider, get_embedding_provider, LocalHashedEmbeddingProvider
+from services.rag.embeddings import BaseEmbeddingProvider, get_embedding_provider
+
+logger = logging.getLogger("hospitality_agent_cloud.rag.vector_store")
+
+# Upper bound on chunks loaded into memory for BM25 keyword scoring per query.
+BM25_MAX_CANDIDATE_CHUNKS = int(os.getenv("RAG_BM25_MAX_CHUNKS", "5000"))
+
+DEFAULT_CHUNK_SIZE = 500
+DEFAULT_CHUNK_OVERLAP = 50
+
+
+def _is_production() -> bool:
+    return os.getenv("ENVIRONMENT", "").lower() in ("production", "prod")
+
+
+def chunk_words(text: str, chunk_size: int = DEFAULT_CHUNK_SIZE, overlap: int = DEFAULT_CHUNK_OVERLAP) -> List[str]:
+    """Splits text into overlapping word windows. Never emits a trailing chunk that is fully
+    contained in the previous one."""
+    words = re.sub(r"\s+", " ", text or "").strip().split()
+    if not words:
+        return []
+    step = max(1, chunk_size - overlap)
+    chunks = []
+    i = 0
+    while True:
+        chunks.append(" ".join(words[i:i + chunk_size]))
+        if i + chunk_size >= len(words):
+            break
+        i += step
+    return chunks
+
 
 def compute_bm25_scores(query: str, corpus: List[Dict[str, Any]], k1: float = 1.5, b: float = 0.75) -> List[Dict[str, Any]]:
     """Computes BM25 ranking scores over a corpus of document chunks."""
@@ -32,7 +62,7 @@ def compute_bm25_scores(query: str, corpus: List[Dict[str, Any]], k1: float = 1.
     df = Counter()
     for tokens in doc_tokens:
         unique_tokens = set(tokens)
-        for qt in query_tokens:
+        for qt in set(query_tokens):
             if qt in unique_tokens:
                 df[qt] += 1
 
@@ -57,6 +87,7 @@ def compute_bm25_scores(query: str, corpus: List[Dict[str, Any]], k1: float = 1.
 
     results.sort(key=lambda x: x["score"], reverse=True)
     return results
+
 
 def reciprocal_rank_fusion(
     vector_results: List[Dict[str, Any]],
@@ -87,6 +118,7 @@ def reciprocal_rank_fusion(
         fused.append(entry)
     return fused
 
+
 class VectorStoreInterface(ABC):
     @abstractmethod
     async def add_documents(self, documents: List[Dict[str, Any]], organization_id: str, property_id: str, agent_id: Optional[str] = None) -> List[str]:
@@ -100,6 +132,7 @@ class VectorStoreInterface(ABC):
     async def similarity_search(self, query: str, organization_id: str, property_id: str, agent_id: Optional[str] = None, top_k: int = 5) -> List[Dict[str, Any]]:
         pass
 
+
 def cosine_similarity(vec1: List[float], vec2: List[float]) -> float:
     """Computes cosine similarity score between two float vectors."""
     if not vec1 or not vec2 or len(vec1) != len(vec2):
@@ -109,16 +142,25 @@ def cosine_similarity(vec1: List[float], vec2: List[float]) -> float:
     norm_b = math.sqrt(sum(b * b for b in vec2)) or 1.0
     return dot_product / (norm_a * norm_b)
 
+
+def _is_postgres_session(session: AsyncSession) -> bool:
+    bind = getattr(session, "bind", None)
+    dialect = getattr(bind, "dialect", None)
+    return getattr(dialect, "name", "") == "postgresql"
+
+
 class PostgresPgVectorStore(VectorStoreInterface):
-    """Real Database-backed Vector Store supporting persistent storage and semantic similarity search.
-    Persists documents and vector embeddings into the database (documents and document_chunks tables),
-    ensuring documents survive application restarts.
-    """
+    """Database-backed vector store: documents + chunks with embeddings, scoped by
+    organization, property and (optionally) agent."""
     def __init__(self, db_session: Optional[AsyncSession] = None, embedder: Optional[BaseEmbeddingProvider] = None):
         self.db_session = db_session
         self.embedder = embedder or get_embedding_provider()
 
-    async def _get_session(self, organization_id: Optional[str] = None):
+    @property
+    def _model_name(self) -> str:
+        return getattr(self.embedder, "model_name", "all-MiniLM-L6-v2")
+
+    async def _get_session(self, organization_id: Optional[str] = None) -> Tuple[AsyncSession, bool]:
         if self.db_session:
             if organization_id:
                 await set_tenant_context(self.db_session, organization_id)
@@ -128,109 +170,144 @@ class PostgresPgVectorStore(VectorStoreInterface):
             await set_tenant_context(session, organization_id)
         return session, True
 
-    async def add_documents(self, documents: List[Dict[str, Any]], organization_id: str, property_id: str, agent_id: Optional[str] = None) -> List[str]:
-        session, is_local_session = await self._get_session(organization_id)
-        added_ids = []
+    def _scope_filters(self, stmt, organization_id: str, property_id: str, agent_id: Optional[str]):
+        stmt = stmt.where(
+            Document.organization_id == organization_id,
+            Document.property_id == property_id,
+        )
+        if agent_id:
+            stmt = stmt.where(or_(Document.agent_id == agent_id, Document.agent_id.is_(None)))
+        return stmt
 
-        try:
-            embedder_model = getattr(self.embedder, "model_name", "all-MiniLM-L6-v2")
-            embedder_dim = getattr(self.embedder, "dimension", 384)
+    def _model_filter(self, stmt):
+        return stmt.where(or_(DocumentChunk.model == self._model_name, DocumentChunk.model.is_(None)))
 
-            for doc in documents:
-                content = doc.get("content", "")
-                chunk_id = doc.get("id") or str(uuid.uuid4())
-                metadata = doc.get("metadata", {})
-                title = metadata.get("title") or doc.get("title") or "Untitled Document"
-                document_type = metadata.get("document_type", "txt")
-                parent_doc_id = doc.get("parent_doc_id") or doc.get("document_id")
+    async def _write_chunks(
+        self,
+        session: AsyncSession,
+        documents: List[Dict[str, Any]],
+        embeddings: List[List[float]],
+        organization_id: str,
+        property_id: str,
+        agent_id: Optional[str],
+    ) -> List[str]:
+        """Writes chunk rows (and parent Document rows when missing) inside the caller's transaction."""
+        embedder_model = self._model_name
+        embedder_dim = getattr(self.embedder, "dimension", 384)
+        added_ids: List[str] = []
+        # Chunks without an explicit parent in the same call are grouped per title into one new Document.
+        call_docs_by_title: Dict[str, Document] = {}
 
-                embedding = await self.embedder.embed_text_async(content)
+        for doc, embedding in zip(documents, embeddings):
+            content = doc.get("content", "")
+            chunk_id = doc.get("id") or str(uuid.uuid4())
+            metadata = doc.get("metadata", {}) or {}
+            title = metadata.get("title") or doc.get("title") or "Untitled Document"
+            document_type = metadata.get("document_type", "txt")
+            parent_doc_id = doc.get("parent_doc_id") or doc.get("document_id")
 
-                # Find or create parent Document record scoped by org and property
-                db_doc = None
-                if parent_doc_id:
-                    stmt = select(Document).where(Document.id == parent_doc_id)
-                    res = await session.execute(stmt)
-                    db_doc = res.scalar_one_or_none()
-
-                if not db_doc:
-                    stmt = select(Document).where(
-                        Document.organization_id == organization_id,
-                        Document.property_id == property_id,
-                        Document.title == title
-                    )
-                    res = await session.execute(stmt)
-                    db_doc = res.scalar_one_or_none()
-
-                if not db_doc:
-                    new_doc_id = parent_doc_id or str(uuid.uuid4())
-                    db_doc = Document(
-                        id=new_doc_id,
-                        organization_id=organization_id,
-                        property_id=property_id,
-                        agent_id=agent_id,
-                        title=title,
-                        document_type=document_type,
-                        content_raw=content,
-                        content=content,
-                        status="INDEXED"
-                    )
-                    session.add(db_doc)
-                    await session.flush()
-                else:
-                    db_doc.status = "INDEXED"
-
-                # Delete existing chunk if chunk with chunk_id already exists
-                stmt_del = select(DocumentChunk).where(DocumentChunk.id == chunk_id)
-                res_del = await session.execute(stmt_del)
-                existing_chunk = res_del.scalar_one_or_none()
-                if existing_chunk:
-                    await session.delete(existing_chunk)
-                    await session.flush()
-
-                # Add DocumentChunk record with model, dimension, and embedding
-                chunk = DocumentChunk(
-                    id=chunk_id,
-                    document_id=db_doc.id,
-                    content=content,
-                    embedding_json=embedding,
-                    model=embedder_model,
-                    dimension=embedder_dim,
-                    metadata_json={
-                        "title": title,
-                        "document_type": document_type,
-                        "organization_id": organization_id,
-                        "property_id": property_id,
-                        "agent_id": agent_id,
-                        **metadata
-                    }
+            db_doc = None
+            if parent_doc_id:
+                res = await session.execute(
+                    select(Document).where(Document.id == parent_doc_id, Document.organization_id == organization_id)
                 )
-                try:
-                    chunk.embedding = embedding
-                except Exception:
-                    pass
-                session.add(chunk)
-                added_ids.append(chunk_id)
+                db_doc = res.scalar_one_or_none()
+                if db_doc is None:
+                    # Refuse to attach chunks to a document id owned by another tenant.
+                    res_any = await session.execute(select(Document.id).where(Document.id == parent_doc_id))
+                    if res_any.scalar_one_or_none() is not None:
+                        raise PermissionError(f"Document '{parent_doc_id}' does not belong to organization '{organization_id}'.")
+            else:
+                db_doc = call_docs_by_title.get(title)
 
+            if db_doc is None:
+                db_doc = Document(
+                    id=parent_doc_id or str(uuid.uuid4()),
+                    organization_id=organization_id,
+                    property_id=property_id,
+                    agent_id=agent_id,
+                    title=title,
+                    document_type=document_type,
+                    source_url=metadata.get("source_url") or None,
+                    content_raw=content,
+                    content=content,
+                    status="INDEXED"
+                )
+                session.add(db_doc)
+                await session.flush()
+                if not parent_doc_id:
+                    call_docs_by_title[title] = db_doc
+            else:
+                db_doc.status = "INDEXED"
+                db_doc.error_message = None
+
+            # Replace an existing chunk with the same id, only within this tenant's document.
+            res_existing = await session.execute(
+                select(DocumentChunk).join(Document, DocumentChunk.document_id == Document.id).where(
+                    DocumentChunk.id == chunk_id, Document.organization_id == organization_id
+                )
+            )
+            existing_chunk = res_existing.scalar_one_or_none()
+            if existing_chunk:
+                await session.delete(existing_chunk)
+                await session.flush()
+
+            chunk = DocumentChunk(
+                id=chunk_id,
+                document_id=db_doc.id,
+                content=content,
+                embedding_json=embedding,
+                model=embedder_model,
+                dimension=embedder_dim,
+                metadata_json={
+                    **metadata,
+                    "title": title,
+                    "document_type": document_type,
+                    "organization_id": organization_id,
+                    "property_id": property_id,
+                    "agent_id": agent_id,
+                }
+            )
+            if _is_postgres_session(session):
+                chunk.embedding = embedding
+            session.add(chunk)
+            added_ids.append(chunk_id)
+        return added_ids
+
+    async def add_documents(self, documents: List[Dict[str, Any]], organization_id: str, property_id: str, agent_id: Optional[str] = None) -> List[str]:
+        if not documents:
+            return []
+        # Embed everything first (batched) so a provider failure never leaves partial DB state.
+        embeddings = await self.embedder.embed_documents_async([d.get("content", "") for d in documents])
+        session, is_local_session = await self._get_session(organization_id)
+        try:
+            added_ids = await self._write_chunks(session, documents, embeddings, organization_id, property_id, agent_id)
             await session.commit()
             return added_ids
-        except Exception as e:
+        except Exception:
             await session.rollback()
-            raise e
+            raise
         finally:
             if is_local_session:
                 await session.close()
 
     async def delete_document(self, document_id: str, organization_id: str, property_id: str) -> bool:
+        """Deletes a document by id. A title is accepted only when it identifies exactly one document."""
         session, is_local_session = await self._get_session(organization_id)
         try:
-            stmt = select(Document).where(
+            base = select(Document).where(
                 Document.organization_id == organization_id,
                 Document.property_id == property_id,
-                (Document.id == document_id) | (Document.title == document_id)
             )
-            res = await session.execute(stmt)
-            target_docs = res.scalars().all()
+            res = await session.execute(base.where(Document.id == document_id))
+            target_docs = list(res.scalars().all())
+            if not target_docs:
+                res_title = await session.execute(base.where(Document.title == document_id))
+                by_title = list(res_title.scalars().all())
+                if len(by_title) > 1:
+                    logger.warning("[RAG] Refusing title-based delete: %d documents share the title for org=%s", len(by_title), organization_id)
+                    return False
+                target_docs = by_title
 
             if not target_docs:
                 return False
@@ -241,7 +318,8 @@ class PostgresPgVectorStore(VectorStoreInterface):
 
             await session.commit()
             return True
-        except Exception:
+        except Exception as e:
+            logger.error("[RAG] delete_document failed for org=%s: %s", organization_id, e)
             await session.rollback()
             return False
         finally:
@@ -251,59 +329,48 @@ class PostgresPgVectorStore(VectorStoreInterface):
     async def similarity_search(self, query: str, organization_id: str, property_id: str, agent_id: Optional[str] = None, top_k: int = 5) -> List[Dict[str, Any]]:
         if not query or not query.strip() or not organization_id:
             return []
-        session, is_local_session = await self._get_session(organization_id)
         query_vec = await self.embedder.embed_text_async(query)
-
+        session, is_local_session = await self._get_session(organization_id)
         try:
-            # 1. Attempt pgvector HNSW distance search if dialect and extension support it
-            try:
-                stmt_pg = select(DocumentChunk).join(Document, DocumentChunk.document_id == Document.id).where(
-                    Document.organization_id == organization_id,
-                    Document.property_id == property_id,
-                    DocumentChunk.embedding.isnot(None)
-                )
-                if agent_id:
-                    stmt_pg = stmt_pg.where((Document.agent_id == agent_id) | (Document.agent_id.is_(None)))
-                stmt_pg = stmt_pg.order_by(DocumentChunk.embedding.cosine_distance(query_vec)).limit(top_k)
-                res_pg = await session.execute(stmt_pg)
-                pg_chunks = res_pg.scalars().all()
-                if pg_chunks:
+            if _is_postgres_session(session):
+                try:
+                    distance = DocumentChunk.embedding.cosine_distance(query_vec)
+                    stmt_pg = select(DocumentChunk, distance.label("distance")).join(
+                        Document, DocumentChunk.document_id == Document.id
+                    ).where(DocumentChunk.embedding.isnot(None))
+                    stmt_pg = self._model_filter(self._scope_filters(stmt_pg, organization_id, property_id, agent_id))
+                    stmt_pg = stmt_pg.order_by(distance).limit(top_k)
+                    # Savepoint: a failed pgvector query must not abort the caller's transaction.
+                    async with session.begin_nested():
+                        rows = (await session.execute(stmt_pg)).all()
                     return [
                         {
                             "id": c.id,
                             "content": c.content,
-                            "score": 0.95,
+                            "score": round(1.0 - float(dist), 4),
                             "metadata": c.metadata_json or {}
                         }
-                        for c in pg_chunks
+                        for c, dist in rows
                     ]
-            except Exception as e:
-                import os
-                if os.getenv("ENVIRONMENT", "").lower() == "production":
-                    raise RuntimeError(f"CRITICAL: pgvector cosine search failed in production: {e}. Python-cosine fallback is forbidden in production.")
-                pass
+                except Exception as e:
+                    if _is_production():
+                        raise RuntimeError(f"CRITICAL: pgvector cosine search failed in production: {e}. Python-cosine fallback is forbidden in production.")
+                    logger.warning("[RAG] pgvector search failed (%s); using Python cosine fallback (dev only).", e)
 
-            # 2. Resilient Python cosine fallback over stored embedding_json
-            stmt = select(DocumentChunk).join(Document, DocumentChunk.document_id == Document.id).where(
-                Document.organization_id == organization_id,
-                Document.property_id == property_id
-            )
-            if agent_id:
-                stmt = stmt.where((Document.agent_id == agent_id) | (Document.agent_id.is_(None)))
-
-            res = await session.execute(stmt)
-            chunks = res.scalars().all()
+            # Python cosine fallback over stored embedding_json (SQLite / dev only)
+            stmt = select(DocumentChunk).join(Document, DocumentChunk.document_id == Document.id)
+            stmt = self._model_filter(self._scope_filters(stmt, organization_id, property_id, agent_id))
+            chunks = (await session.execute(stmt)).scalars().all()
 
             results = []
             for chunk in chunks:
                 vec = chunk.embedding_json
-                if not vec:
+                if not vec or len(vec) != len(query_vec):
                     continue
-                score = cosine_similarity(query_vec, vec)
                 results.append({
                     "id": chunk.id,
                     "content": chunk.content,
-                    "score": round(score, 4),
+                    "score": round(cosine_similarity(query_vec, vec), 4),
                     "metadata": chunk.metadata_json or {}
                 })
 
@@ -313,35 +380,15 @@ class PostgresPgVectorStore(VectorStoreInterface):
             if is_local_session:
                 await session.close()
 
+
 class RAGVectorService(PostgresPgVectorStore):
-    """Production RAG Vector Service performing genuine document chunking, embedding,
-    storage, hybrid BM25 + vector search with Reciprocal Rank Fusion, and re-indexing.
-    """
-    async def add_document_async(self, doc_id: str, title: str, content: str, metadata: dict) -> List[str]:
-        org_id = metadata.get("organization_id", "")
-        prop_id = metadata.get("property_id", "")
-        agent_id = metadata.get("agent_id")
+    """RAG service: chunking, embedding, storage, hybrid BM25 + vector search with RRF, and re-indexing."""
+
+    def _build_chunk_docs(self, doc_id: str, title: str, content: str, metadata: dict) -> List[Dict[str, Any]]:
         doc_type = metadata.get("document_type", "txt")
-
-        # Chunk document text: 500 words per chunk with 50 word overlap (500-1000 tokens)
-        words = content.split()
-        chunks = []
-        if not words:
-            chunks = [content]
-        else:
-            chunk_size = 500
-            overlap = 50
-            i = 0
-            while i < len(words):
-                chunk_text = " ".join(words[i:i + chunk_size])
-                chunks.append(chunk_text)
-                i += (chunk_size - overlap)
-                if i >= len(words):
-                    break
-
-        docs_to_add = []
-        for idx, chunk_str in enumerate(chunks):
-            docs_to_add.append({
+        chunks = chunk_words(content) or [content or ""]
+        return [
+            {
                 "id": str(uuid.uuid4()),
                 "parent_doc_id": doc_id,
                 "title": title,
@@ -353,22 +400,32 @@ class RAGVectorService(PostgresPgVectorStore):
                     "total_chunks": len(chunks),
                     "document_type": doc_type
                 }
-            })
+            }
+            for idx, chunk_str in enumerate(chunks)
+        ]
 
-        return await self.add_documents(docs_to_add, organization_id=org_id, property_id=prop_id, agent_id=agent_id)
+    async def add_document_async(self, doc_id: str, title: str, content: str, metadata: dict) -> List[str]:
+        docs_to_add = self._build_chunk_docs(doc_id, title, content, metadata)
+        return await self.add_documents(
+            docs_to_add,
+            organization_id=metadata.get("organization_id", ""),
+            property_id=metadata.get("property_id", ""),
+            agent_id=metadata.get("agent_id"),
+        )
 
-    async def bm25_search_async(self, query: str, organization_id: str, property_id: str, top_k: int = 5) -> List[Dict[str, Any]]:
-        """Performs BM25 keyword search over chunks scoped strictly by organization_id and property_id."""
+    async def bm25_search_async(self, query: str, organization_id: str, property_id: str, top_k: int = 5, agent_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """BM25 keyword search over chunks scoped by organization, property and agent."""
         if not query or not query.strip() or not organization_id:
             return []
         session, is_local = await self._get_session(organization_id)
         try:
-            stmt = select(DocumentChunk).join(Document, DocumentChunk.document_id == Document.id).where(
-                Document.organization_id == organization_id,
-                Document.property_id == property_id
-            )
-            res = await session.execute(stmt)
-            chunks = res.scalars().all()
+            stmt = select(DocumentChunk).join(Document, DocumentChunk.document_id == Document.id)
+            stmt = self._scope_filters(stmt, organization_id, property_id, agent_id)
+            stmt = stmt.order_by(DocumentChunk.created_at.desc()).limit(BM25_MAX_CANDIDATE_CHUNKS)
+            chunks = (await session.execute(stmt)).scalars().all()
+            if len(chunks) >= BM25_MAX_CANDIDATE_CHUNKS:
+                logger.warning("[RAG] BM25 candidate cap (%d) reached for org=%s property=%s; older chunks excluded from keyword search.",
+                               BM25_MAX_CANDIDATE_CHUNKS, organization_id, property_id)
             corpus = [
                 {
                     "id": c.id,
@@ -383,66 +440,48 @@ class RAGVectorService(PostgresPgVectorStore):
             if is_local:
                 await session.close()
 
-    async def hybrid_search_async(self, query: str, organization_id: str, property_id: str, top_k: int = 5) -> List[Dict[str, Any]]:
-        """Hybrid search combining vector similarity and BM25 keyword search using Reciprocal Rank Fusion (RRF)."""
+    async def hybrid_search_async(self, query: str, organization_id: str, property_id: str, top_k: int = 5, agent_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Hybrid search combining vector similarity and BM25 using Reciprocal Rank Fusion (RRF)."""
         if not query or not query.strip() or not organization_id:
             return []
 
         vector_results = await self.similarity_search(
-            query=query,
-            organization_id=organization_id,
-            property_id=property_id,
-            top_k=top_k * 2
+            query=query, organization_id=organization_id, property_id=property_id, agent_id=agent_id, top_k=top_k * 2
         )
         bm25_results = await self.bm25_search_async(
-            query=query,
-            organization_id=organization_id,
-            property_id=property_id,
-            top_k=top_k * 2
+            query=query, organization_id=organization_id, property_id=property_id, top_k=top_k * 2, agent_id=agent_id
         )
-
-        fused = reciprocal_rank_fusion(vector_results, bm25_results, k=60)
-        return fused[:top_k]
+        return reciprocal_rank_fusion(vector_results, bm25_results, k=60)[:top_k]
 
     async def reindex_document_async(self, doc_id: str, title: str, content: str, organization_id: str, property_id: str, metadata: dict) -> List[str]:
-        """Re-indexes an existing document on update: cleans old chunks, generates new chunks, embeds, and updates metadata."""
+        """Re-indexes a document atomically: new chunks are embedded first, then old chunks are
+        replaced in a single transaction, so a failure never leaves the document empty."""
+        full_meta = {**metadata, "organization_id": organization_id, "property_id": property_id}
+        docs_to_add = self._build_chunk_docs(doc_id, title, content, full_meta)
+        embeddings = await self.embedder.embed_documents_async([d["content"] for d in docs_to_add])
+
         session, is_local = await self._get_session(organization_id)
         try:
-            stmt = select(Document).where(Document.id == doc_id, Document.organization_id == organization_id)
-            res = await session.execute(stmt)
+            res = await session.execute(select(Document).where(Document.id == doc_id, Document.organization_id == organization_id))
             doc_record = res.scalar_one_or_none()
-            if doc_record:
-                doc_record.title = title
-                doc_record.content = content
-                doc_record.content_raw = content
-                doc_record.status = "INDEXED"
+            if doc_record is None:
+                raise LookupError(f"Document '{doc_id}' not found for organization '{organization_id}'.")
+            doc_record.title = title
+            doc_record.content = content
+            doc_record.content_raw = content
+            doc_record.status = "INDEXED"
+            doc_record.error_message = None
 
-            # Delete old chunks
             await session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == doc_id))
+            added = await self._write_chunks(session, docs_to_add, embeddings, organization_id, property_id, metadata.get("agent_id") or doc_record.agent_id)
             await session.commit()
+            return added
+        except Exception:
+            await session.rollback()
+            raise
         finally:
             if is_local:
                 await session.close()
 
-        return await self.add_document_async(doc_id, title, content, {**metadata, "organization_id": organization_id, "property_id": property_id})
-
-    def add_document(self, doc_id: str, title: str, content: str, metadata: dict):
-        try:
-            loop = asyncio.get_running_loop()
-            task = loop.create_task(self.add_document_async(doc_id, title, content, metadata))
-            return [doc_id]
-        except RuntimeError:
-            return asyncio.run(self.add_document_async(doc_id, title, content, metadata))
-
-    async def search_async(self, query: str, top_k: int = 3, organization_id: str = "", property_id: str = "") -> List[Dict[str, Any]]:
-        return await self.hybrid_search_async(query=query, organization_id=organization_id, property_id=property_id, top_k=top_k)
-
-    def search(self, query: str, top_k: int = 3, organization_id: str = "", property_id: str = "") -> List[Dict[str, Any]]:
-        try:
-            loop = asyncio.get_running_loop()
-            import concurrent.futures
-            with concurrent.futures.ThreadPoolExecutor() as pool:
-                return pool.submit(asyncio.run, self.search_async(query, top_k, organization_id, property_id)).result()
-        except RuntimeError:
-            return asyncio.run(self.search_async(query, top_k, organization_id, property_id))
-
+    async def search_async(self, query: str, top_k: int = 3, organization_id: str = "", property_id: str = "", agent_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        return await self.hybrid_search_async(query=query, organization_id=organization_id, property_id=property_id, top_k=top_k, agent_id=agent_id)

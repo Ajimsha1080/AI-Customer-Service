@@ -63,15 +63,14 @@ async def async_ingest_and_embed_document(*args, **kwargs) -> Dict[str, Any]:
         prop_id = payload.get("property_id", metadata.get("property_id", ""))
 
     logger.info(f"[TaskWorker] Ingesting document '{title}' (doc_id={doc_id}) for org={org_id}")
-    from services.rag.vector_store import PostgresPgVectorStore
-    vector_store = PostgresPgVectorStore()
-    doc_dict = {
-        "id": doc_id,
-        "content": content,
-        "title": title,
-        "metadata": metadata
-    }
-    added_ids = await vector_store.add_documents([doc_dict], organization_id=org_id, property_id=prop_id)
+    import uuid as _uuid
+    from services.rag.vector_store import RAGVectorService
+    doc_id = doc_id or str(_uuid.uuid4())
+    vector_store = RAGVectorService()
+    added_ids = await vector_store.add_document_async(
+        doc_id, title, content,
+        {**metadata, "organization_id": org_id, "property_id": prop_id}
+    )
     return {"status": "SUCCESS", "doc_id": doc_id, "chunk_ids": added_ids}
 
 

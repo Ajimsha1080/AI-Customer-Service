@@ -1,6 +1,7 @@
 import sys
 import time
-from typing import AsyncGenerator, Optional
+import contextlib
+from typing import AsyncGenerator, AsyncIterator, Optional
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
@@ -101,6 +102,37 @@ async def set_tenant_context(session: AsyncSession, tenant_id: str) -> None:
     url_str = str(bind.url) if bind and hasattr(bind, "url") else settings.DATABASE_URL
     if "postgresql" in url_str:
         await session.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), {"tenant_id": tenant_id})
+
+def _is_postgres(session: AsyncSession) -> bool:
+    bind = getattr(session, "bind", None)
+    url_str = str(bind.url) if bind and hasattr(bind, "url") else settings.DATABASE_URL
+    return "postgresql" in url_str
+
+
+@contextlib.asynccontextmanager
+async def tenant_scope(session: AsyncSession, tenant_id: str) -> AsyncIterator[AsyncSession]:
+    """Temporarily switch the RLS tenant on a session borrowed from a caller.
+
+    Services that receive a caller's session must not leave it pointing at a
+    different tenant; the previous ``app.current_tenant_id`` is restored on exit.
+    """
+    if not _is_postgres(session):
+        yield session
+        return
+    prev = (await session.execute(text("SELECT current_setting('app.current_tenant_id', true)"))).scalar()
+    await set_tenant_context(session, tenant_id)
+    try:
+        yield session
+    finally:
+        if session.is_active and (prev or "") != tenant_id:
+            try:
+                await session.execute(
+                    text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
+                    {"tenant_id": prev or ""},
+                )
+            except Exception:
+                pass
+
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """Primary Write Database Dependency."""

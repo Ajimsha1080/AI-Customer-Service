@@ -300,7 +300,8 @@ async def update_knowledge_document(
     new_content = req.content or doc.content
 
     try:
-        await rag_service.reindex_document_async(
+        # Re-index inside the request's session/transaction (one writer, tenant context already bound).
+        await RAGVectorService(db_session=db).reindex_document_async(
             doc_id=doc.id,
             title=new_title,
             content=new_content,

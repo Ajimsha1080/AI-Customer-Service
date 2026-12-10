@@ -824,6 +824,35 @@ class HospitalityToolRegistry:
                     res_conf = await session.execute(stmt_conflicts)
                     active_conf = res_conf.scalars().all()
 
+                    # Idempotency: a repeated confirmation (double-submit, LLM retry,
+                    # webhook redelivery) returns the existing booking instead of
+                    # creating a second one for the same guest, dates and room type.
+                    candidate_by_id = {rm.id: rm for rm in candidate_rooms}
+                    email_norm = customer_email.strip().lower()
+                    for r in active_conf:
+                        if (
+                            (r.customer_email or "").strip().lower() == email_norm
+                            and r.check_in == check_in_str
+                            and r.check_out == check_out_str
+                            and r.room_id in candidate_by_id
+                        ):
+                            existing_room = candidate_by_id[r.room_id]
+                            return {
+                                "booking_id": r.id,
+                                "customer_name": r.customer_name,
+                                "customer_email": r.customer_email,
+                                "room_id": existing_room.id,
+                                "room_number": existing_room.room_number,
+                                "room_type": existing_room.room_type,
+                                "nights": num_nights,
+                                "total_amount": r.total_amount,
+                                "total_price": r.total_amount,
+                                "check_in": r.check_in,
+                                "check_out": r.check_out,
+                                "status": r.status,
+                                "duplicate": True,
+                            }
+
                     occupied_ids = set()
                     for r in active_conf:
                         if not (r.check_out <= check_in_str or r.check_in >= check_out_str):

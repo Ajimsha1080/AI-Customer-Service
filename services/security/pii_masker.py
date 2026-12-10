@@ -59,7 +59,8 @@ class PIIRedactionEngine:
         if not org_pii_policy or org_pii_policy.get("allow_raw_pii", False):
             # If tenant specifically permits raw PII for personalization, only strip API keys & cards
             sanitized = API_KEY_PATTERN.sub("[REDACTED_SECRET]", prompt)
-            return CARD_PATTERN.sub("[REDACTED_CARD]", sanitized)
+            sanitized = CARD_PATTERN.sub("[REDACTED_CARD]", sanitized)
+            return SSN_PATTERN.sub("[REDACTED_ID]", sanitized)
 
         return self.redact_pii(prompt, mode="mask")
 

@@ -1,13 +1,28 @@
 import uuid
 import logging
+import functools
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
-from services.database.session import AsyncSessionLocal, set_tenant_context
+from services.database.session import AsyncSessionLocal, set_tenant_context, tenant_scope
 from services.database.models import UsageEvent, Subscription, Agent, Document, User
 
 logger = logging.getLogger("hospitality_agent_cloud.billing.metering")
+
+
+def _restores_caller_tenant(fn):
+    """When a method runs on a session borrowed from its caller, restore the
+    caller's RLS tenant afterwards instead of leaving it switched."""
+    @functools.wraps(fn)
+    async def wrapper(self, *args, **kwargs):
+        organization_id = kwargs.get("organization_id", args[0] if args else None)
+        session = kwargs.get("db") or self.db_session
+        if session is None or not organization_id:
+            return await fn(self, *args, **kwargs)
+        async with tenant_scope(session, organization_id):
+            return await fn(self, *args, **kwargs)
+    return wrapper
 
 class UsageMeteringService:
     PLAN_LIMITS = {
@@ -44,6 +59,7 @@ class UsageMeteringService:
         self.db_session = db_session
         self._events_log = []
 
+    @_restores_caller_tenant
     async def record_usage_event_async(
         self,
         organization_id: str,
@@ -166,6 +182,7 @@ class UsageMeteringService:
                 return False, f"Plan limit reached: '{plan_name}' allows maximum {plan['max_agents']} agents. Please upgrade to Business or Enterprise."
         return True, "Entitlement check passed."
 
+    @_restores_caller_tenant
     async def get_organization_usage_summary_async(self, organization_id: str, db: Optional[AsyncSession] = None) -> Dict[str, Any]:
         """Queries persisted UsageEvents from database for an organization."""
         session = db or self.db_session
@@ -222,6 +239,7 @@ class UsageMeteringService:
             "period": datetime.now(timezone.utc).strftime("%B %Y")
         }
 
+    @_restores_caller_tenant
     async def get_or_create_subscription_async(self, organization_id: str, db: Optional[AsyncSession] = None) -> Dict[str, Any]:
         """Retrieves or initializes an organization's active subscription tier and limits."""
         session = db or self.db_session
@@ -295,6 +313,7 @@ class UsageMeteringService:
 
         return sub_dict
 
+    @_restores_caller_tenant
     async def check_billing_quota(
         self,
         organization_id: str,
@@ -583,6 +602,9 @@ class UsageMeteringService:
             is_local = True
 
         total_synced = 0
+        caller_scope = None if is_local else tenant_scope(session, "")
+        if caller_scope is not None:
+            await caller_scope.__aenter__()
         try:
             for t in tenants:
                 tenant_id = t if isinstance(t, str) else t.decode()
@@ -617,9 +639,12 @@ class UsageMeteringService:
             await session.rollback()
             raise e
         finally:
+            if caller_scope is not None:
+                await caller_scope.__aexit__(None, None, None)
             if is_local:
                 await session.close()
 
+    @_restores_caller_tenant
     async def update_subscription_plan_async(
         self,
         organization_id: str,

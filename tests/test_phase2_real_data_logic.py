@@ -12,7 +12,7 @@ from services.database.models import (
     User, Organization, Property, Room, Facility, Restaurant, Activity,
     RatePlan, Resident, SupportTicket, Reservation, Document
 )
-from services.rag.embeddings import MockEmbeddingProvider
+from services.rag.embeddings import LocalHashedEmbeddingProvider
 from services.rag.vector_store import RAGVectorService
 rag_service = RAGVectorService()
 from apps.api.auth import create_access_token
@@ -83,7 +83,7 @@ async def test_production_environment_rejects_mock_embedding():
     os.environ["ENVIRONMENT"] = "production"
     try:
         with pytest.raises(RuntimeError, match=r"(Mock|Local hashed) embeddings cannot be used in production"):
-            MockEmbeddingProvider()
+            LocalHashedEmbeddingProvider()
     finally:
         os.environ["ENVIRONMENT"] = "testing"
 

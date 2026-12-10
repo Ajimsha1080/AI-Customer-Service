@@ -53,6 +53,14 @@ async def lifespan(app: FastAPI):
             res = await session.execute(text("SELECT extname FROM pg_extension WHERE extname = 'vector';"))
             if not res.scalar():
                 raise RuntimeError("CRITICAL: pgvector extension is required in production database!")
+
+        # Load the shared embedding model at boot (fail fast instead of on the first guest message),
+        # and verify it emits vectors that fit the document_chunks.embedding column.
+        import asyncio as _asyncio
+        from services.rag.embeddings import get_embedding_provider, EMBEDDING_DIMENSION
+        probe = await _asyncio.to_thread(get_embedding_provider().embed_text, "startup check")
+        if len(probe) != EMBEDDING_DIMENSION:
+            raise RuntimeError(f"CRITICAL: embedding provider returns {len(probe)}-dim vectors; database column expects {EMBEDDING_DIMENSION}.")
     await realtime_hub.start_redis_subscriber()
     yield
     await realtime_hub.stop_redis_subscriber()

@@ -1,38 +1,44 @@
 import re
-import math
+import uuid
 from typing import List, Dict, Any, Optional
-from services.rag.vector_store import VectorStoreInterface, PostgresPgVectorStore
+from services.rag.vector_store import VectorStoreInterface, PostgresPgVectorStore, chunk_words
+
+NO_CONTEXT_MESSAGE = "No specific property document context found."
+
+_STOPWORDS = {
+    "a", "an", "the", "and", "or", "but", "if", "of", "to", "in", "on", "at", "for", "from", "by", "with",
+    "is", "are", "was", "were", "be", "been", "being", "it", "its", "this", "that", "these", "those",
+    "i", "you", "we", "they", "he", "she", "me", "my", "your", "our", "their", "us", "them",
+    "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might",
+    "as", "so", "not", "no", "yes", "please", "thank", "thanks", "hello", "hi", "there", "here", "what",
+    "when", "where", "which", "who", "how", "any", "all", "some", "about", "into", "also", "than", "then",
+}
+
+
+def _content_words(text: str) -> set:
+    return {w for w in re.findall(r"\w+", (text or "").lower()) if w not in _STOPWORDS and len(w) > 1}
+
+
+def _neutralise_delimiters(text: str) -> str:
+    """Prevents retrieved text from closing or forging the untrusted-document wrapper."""
+    return re.sub(r"</?\s*(retrieved_document|system|assistant|user)\b[^>]*>", "[removed-tag]", text or "", flags=re.IGNORECASE)
+
 
 class RAGPipeline:
-    """Advanced RAG Pipeline implementing Query Understanding, Rewriting, Hybrid Retrieval,
-    Reciprocal Rank Fusion (RRF), Reranking, Context Assembly, and Grounding Verification.
-    """
+    """RAG Pipeline: query rewriting, hybrid retrieval, Reciprocal Rank Fusion (RRF), reranking,
+    context assembly (as untrusted data), and grounding verification."""
     def __init__(self, vector_store: Optional[VectorStoreInterface] = None):
         self.vector_store = vector_store or PostgresPgVectorStore()
 
     def chunk_text(self, text: str, chunk_size: int = 500, overlap: int = 50) -> List[str]:
         """Splits raw document text into clean overlapping chunks."""
-        cleaned_text = re.sub(r'\s+', ' ', text).strip()
-        words = cleaned_text.split()
-        if not words:
-            return []
-
-        chunks = []
-        i = 0
-        while i < len(words):
-            chunk = " ".join(words[i:i + chunk_size])
-            chunks.append(chunk)
-            i += (chunk_size - overlap)
-        return chunks
+        return chunk_words(text, chunk_size=chunk_size, overlap=overlap)
 
     def rewrite_query(self, query: str) -> List[str]:
-        """Stage 2 & 3: Query Understanding & Query Rewriting.
-        Expands user input into primary query and domain-specific search variants.
-        """
+        """Expands user input into the primary query and domain-specific search variants."""
         cleaned = query.strip()
         queries = [cleaned]
 
-        # Domain expansions for hospitality & concierge
         lower = cleaned.lower()
         if any(w in lower for w in ["check-in", "check in", "arrival", "timing"]):
             queries.append(f"{cleaned} check-in time operational hours front desk policy")
@@ -51,53 +57,47 @@ class RAGPipeline:
         keyword_results: List[Dict[str, Any]],
         k: int = 60
     ) -> List[Dict[str, Any]]:
-        """Stage 5: Reciprocal Rank Fusion (RRF).
-        Fuses dense vector rankings and keyword BM25 rankings using formula:
-        RRF_Score(d) = sum( 1 / (k + rank(d)) )
-        """
+        """Fuses dense and keyword rankings: RRF_Score(d) = sum(1 / (k + rank(d)))."""
         rrf_scores: Dict[str, float] = {}
         item_map: Dict[str, Dict[str, Any]] = {}
 
-        # Process dense vector rankings
         for rank, item in enumerate(dense_results, start=1):
             doc_id = item["id"]
             rrf_scores[doc_id] = rrf_scores.get(doc_id, 0.0) + (1.0 / (k + rank))
             item_map[doc_id] = item
 
-        # Process keyword rankings
         for rank, item in enumerate(keyword_results, start=1):
             doc_id = item["id"]
             rrf_scores[doc_id] = rrf_scores.get(doc_id, 0.0) + (1.0 / (k + rank))
             if doc_id not in item_map:
                 item_map[doc_id] = item
 
-        # Sort combined documents by fused RRF score
         sorted_ids = sorted(rrf_scores.keys(), key=lambda x: rrf_scores[x], reverse=True)
         fused_list = []
         for doc_id in sorted_ids:
             elem = item_map[doc_id].copy()
             elem["rrf_score"] = round(rrf_scores[doc_id], 6)
             fused_list.append(elem)
-
         return fused_list
 
     def rerank_candidates(
         self,
         query: str,
         candidates: List[Dict[str, Any]],
-        top_k: int = 4
+        top_k: int = 4,
+        lexical_weight: float = 0.3
     ) -> List[Dict[str, Any]]:
-        """Stage 6: Reranking.
-        Reranks candidates based on fused RRF scores, lexical overlap, and semantic density.
-        """
-        query_words = set(re.findall(r'\w+', query.lower()))
+        """Reranks candidates: normalised RRF score (0..1) blended with content-word overlap (0..1),
+        so neither signal swamps the other."""
+        if not candidates:
+            return []
+        query_words = _content_words(query)
+        max_rrf = max((c.get("rrf_score", c.get("score", 0.0)) or 0.0) for c in candidates) or 1.0
 
         for item in candidates:
-            content_words = set(re.findall(r'\w+', item.get("content", "").lower()))
-            overlap_count = len(query_words.intersection(content_words))
-            lexical_boost = (overlap_count / (len(query_words) or 1)) * 0.2
-            base_score = item.get("rrf_score", item.get("score", 0.0))
-            item["final_rank_score"] = round(base_score + lexical_boost, 6)
+            rrf_norm = (item.get("rrf_score", item.get("score", 0.0)) or 0.0) / max_rrf
+            overlap = len(query_words & _content_words(item.get("content", ""))) / (len(query_words) or 1)
+            item["final_rank_score"] = round((1.0 - lexical_weight) * rrf_norm + lexical_weight * overlap, 6)
 
         candidates.sort(key=lambda x: x.get("final_rank_score", 0.0), reverse=True)
         return candidates[:top_k]
@@ -110,16 +110,16 @@ class RAGPipeline:
         organization_id: str,
         property_id: str,
         agent_id: Optional[str] = None,
-        source_url: Optional[str] = None
+        source_url: Optional[str] = None,
+        document_id: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Parses, cleans, chunks, embeds, and stores a document in vector storage."""
+        """Cleans, chunks, embeds, and stores a document (all chunks under one Document row)."""
         chunks = self.chunk_text(content)
-        documents_to_add = []
-
-        import uuid
-        for idx, chunk in enumerate(chunks):
-            documents_to_add.append({
+        parent_doc_id = document_id or str(uuid.uuid4())
+        documents_to_add = [
+            {
                 "id": str(uuid.uuid4()),
+                "parent_doc_id": parent_doc_id,
                 "content": chunk,
                 "metadata": {
                     "title": title,
@@ -128,7 +128,9 @@ class RAGPipeline:
                     "total_chunks": len(chunks),
                     "source_url": source_url or ""
                 }
-            })
+            }
+            for idx, chunk in enumerate(chunks)
+        ]
 
         chunk_ids = await self.vector_store.add_documents(
             documents=documents_to_add,
@@ -138,6 +140,7 @@ class RAGPipeline:
         )
 
         return {
+            "document_id": parent_doc_id,
             "title": title,
             "document_type": document_type,
             "chunks_created": len(chunks),
@@ -155,11 +158,10 @@ class RAGPipeline:
         agent_id: Optional[str] = None,
         top_k: int = 4
     ) -> str:
-        """Stage 4-7: Advanced Hybrid Retrieval -> RRF -> Reranking -> Context Assembly."""
+        """Hybrid retrieval -> RRF -> reranking -> context assembly with citations."""
         queries = self.rewrite_query(query)
         primary_query = queries[0]
 
-        # Stage 4: Dense Vector Search
         dense_results = await self.vector_store.similarity_search(
             query=primary_query,
             organization_id=organization_id,
@@ -168,14 +170,14 @@ class RAGPipeline:
             top_k=top_k * 2
         )
 
-        # Keyword BM25-style search
-        keyword_results = []
+        keyword_results: List[Dict[str, Any]] = []
         if hasattr(self.vector_store, "bm25_search_async"):
             keyword_results = await self.vector_store.bm25_search_async(
-                query=primary_query,
+                query=" ".join(queries),
                 organization_id=organization_id,
                 property_id=property_id,
-                top_k=top_k * 2
+                top_k=top_k * 2,
+                agent_id=agent_id
             )
         elif len(queries) > 1:
             keyword_results = await self.vector_store.similarity_search(
@@ -186,39 +188,38 @@ class RAGPipeline:
                 top_k=top_k * 2
             )
 
-        # Stage 5: Reciprocal Rank Fusion (RRF)
         fused_candidates = self.reciprocal_rank_fusion(dense_results, keyword_results)
-
-        # Stage 6: Reranking
         reranked_results = self.rerank_candidates(primary_query, fused_candidates, top_k=top_k)
 
         if not reranked_results:
-            return "No specific property document context found."
+            return NO_CONTEXT_MESSAGE
 
-        # Stage 7: Context Assembly with Citations
         context_blocks = []
         for idx, res in enumerate(reranked_results):
-            source_title = res.get("metadata", {}).get("title", "Property Document")
-            source_url = res.get("metadata", {}).get("source_url", "")
+            meta = res.get("metadata", {}) or {}
+            source_title = _neutralise_delimiters(str(meta.get("title", "Property Document")))
+            source_url = meta.get("source_url", "")
             url_str = f" ({source_url})" if source_url else ""
-            context_blocks.append(f"[Citation {idx+1}: {source_title}{url_str}]\n{res['content']}")
+            context_blocks.append(
+                f"[Citation {idx+1}: {source_title}{url_str}]\n"
+                f"<retrieved_document index=\"{idx+1}\">\n{_neutralise_delimiters(res['content'])}\n</retrieved_document>"
+            )
 
         return "\n\n".join(context_blocks)
 
     def verify_grounding(self, response_text: str, context_text: str) -> Dict[str, Any]:
-        """Stage 10: Grounding Verification.
-        Ensures LLM response statements are supported by assembled context.
-        """
-        if not context_text or "No specific property document context found" in context_text:
-            return {"is_grounded": True, "confidence": 1.0, "reason": "No context required."}
+        """Heuristic grounding check: share of the response's content words that appear in the context.
+        Stopwords are ignored; with no reference context the answer is reported as ungrounded."""
+        if not context_text or NO_CONTEXT_MESSAGE in context_text:
+            return {"is_grounded": False, "confidence": 0.0, "reason": "No reference context retrieved."}
 
-        context_words = set(re.findall(r'\w+', context_text.lower()))
-        response_words = set(re.findall(r'\w+', response_text.lower()))
+        response_words = _content_words(response_text)
+        if not response_words:
+            return {"is_grounded": True, "confidence": 1.0, "reason": "No factual content to verify."}
 
-        overlap = response_words.intersection(context_words)
-        grounding_ratio = len(overlap) / (len(response_words) or 1)
-
-        is_grounded = grounding_ratio > 0.15
+        overlap = response_words & _content_words(context_text)
+        grounding_ratio = len(overlap) / len(response_words)
+        is_grounded = grounding_ratio >= 0.3
         return {
             "is_grounded": is_grounded,
             "confidence": round(grounding_ratio, 2),
@@ -231,7 +232,7 @@ class RAGPipeline:
         organization_id: str,
         property_id: str
     ) -> bool:
-        """Deletes document chunks from vector storage."""
+        """Deletes a document and its chunks from vector storage."""
         return await self.vector_store.delete_document(
             document_id=document_id,
             organization_id=organization_id,

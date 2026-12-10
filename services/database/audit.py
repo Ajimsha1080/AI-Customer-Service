@@ -6,10 +6,11 @@ from typing import Optional, Dict, Any, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from services.database.models import AuditLog
-from services.database.session import set_tenant_context
+from services.database.session import tenant_scope
 
 logger = logging.getLogger("hospitality_agent_cloud.audit")
 
+PLATFORM_AUDIT_ORG_ID = "org_platform"
 GENESIS_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
 ACTIVE_KEY_VERSION = "v1"
 
@@ -85,7 +86,7 @@ def verify_entry_hash(
         return hmac.compare_digest(stored_hash, hmac_sig)
 
 async def record_audit_log_async(
-    org_id: str,
+    org_id: Optional[str],
     action: str,
     target_type: str,
     target_id: str,
@@ -94,26 +95,18 @@ async def record_audit_log_async(
     db: Optional[AsyncSession] = None
 ) -> Optional[AuditLog]:
     """Records an immutable, hash-chained audit log entry guaranteeing tamper evidence."""
-    prev_h = GENESIS_HASH
+    # Platform-level actions (e.g. super-admin without an org) go to the platform
+    # chain instead of failing the NOT NULL constraint and poisoning the session.
+    org_id = org_id or PLATFORM_AUDIT_ORG_ID
     details_dict = details or {}
 
     if db:
-        await set_tenant_context(db, org_id)
-        try:
-            # Query the latest audit entry in the tenant chain
-            stmt = (
-                select(AuditLog)
-                .where(AuditLog.organization_id == org_id)
-                .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
-                .limit(1)
-            )
-            res = await db.execute(stmt)
-            latest = res.scalar_one_or_none()
-            if latest and latest.hash:
-                prev_h = latest.hash
-        except Exception as e:
-            logger.warning(f"Could not retrieve previous audit hash, defaulting to genesis: {e}")
+        async with tenant_scope(db, org_id):
+            return await _record_with_session(org_id, action, target_type, target_id, user_id, details_dict, db)
+    return _build_entry(org_id, action, target_type, target_id, user_id, details_dict, GENESIS_HASH)
 
+
+def _build_entry(org_id, action, target_type, target_id, user_id, details_dict, prev_h) -> AuditLog:
     curr_hash = compute_entry_hash(
         prev_hash=prev_h,
         org_id=org_id,
@@ -123,8 +116,8 @@ async def record_audit_log_async(
         target_id=target_id,
         details=details_dict
     )
-
-    log_entry = AuditLog(
+    logger.info(f"AUDIT_CHAIN [hash={curr_hash[:16]} prev={prev_h[:16]}]: org={org_id} user={user_id} action={action}")
+    return AuditLog(
         organization_id=org_id,
         user_id=user_id,
         action=action,
@@ -134,28 +127,49 @@ async def record_audit_log_async(
         prev_hash=prev_h,
         hash=curr_hash
     )
-    logger.info(f"AUDIT_CHAIN [hash={curr_hash[:16]} prev={prev_h[:16]}]: org={org_id} user={user_id} action={action}")
-    if db:
-        db.add(log_entry)
-        try:
+
+
+async def _record_with_session(org_id, action, target_type, target_id, user_id, details_dict, db: AsyncSession) -> AuditLog:
+    prev_h = GENESIS_HASH
+    try:
+        # Query the latest audit entry in the tenant chain
+        stmt = (
+            select(AuditLog)
+            .where(AuditLog.organization_id == org_id)
+            .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+            .limit(1)
+        )
+        res = await db.execute(stmt)
+        latest = res.scalar_one_or_none()
+        if latest and latest.hash:
+            prev_h = latest.hash
+    except Exception as e:
+        logger.warning(f"Could not retrieve previous audit hash, defaulting to genesis: {e}")
+
+    log_entry = _build_entry(org_id, action, target_type, target_id, user_id, details_dict, prev_h)
+    try:
+        # Savepoint: a failed audit insert must not break the caller's transaction.
+        async with db.begin_nested():
+            db.add(log_entry)
             await db.flush()
-        except Exception as e:
-            logger.error(f"Failed to persist AuditLog to database: {e}")
+    except Exception as e:
+        logger.error(f"Failed to persist AuditLog to database: {e}")
     return log_entry
 
-async def verify_audit_log_chain(org_id: str, db: AsyncSession) -> Tuple[bool, int, Optional[str]]:
+async def verify_audit_log_chain(org_id: Optional[str], db: AsyncSession) -> Tuple[bool, int, Optional[str]]:
     """Cryptographically verifies the integrity of the append-only audit log chain for an organization.
     Alerts critically on broken links or tampered entries.
     Returns (is_valid, verified_count, error_reason).
     """
-    await set_tenant_context(db, org_id)
+    org_id = org_id or PLATFORM_AUDIT_ORG_ID
     stmt = (
         select(AuditLog)
         .where(AuditLog.organization_id == org_id)
         .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
     )
-    res = await db.execute(stmt)
-    entries = res.scalars().all()
+    async with tenant_scope(db, org_id):
+        res = await db.execute(stmt)
+        entries = res.scalars().all()
 
     if not entries:
         return True, 0, None

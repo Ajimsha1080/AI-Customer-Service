@@ -25,6 +25,12 @@ async def prepare_db():
             await r.flushdb()
     except Exception:
         pass
+    # When Redis is unreachable locally, slowapi falls back to in-memory storage that flushdb() does not clear.
+    try:
+        from services.security.limiter import limiter as _slowapi_limiter
+        _slowapi_limiter.reset()
+    except Exception:
+        pass
 
     if "sqlite" in str(engine.url):
         async with engine.begin() as conn:
@@ -151,6 +157,9 @@ async def prepare_db():
                 )
                 db.add(u_obj)
             else:
+                # Restore seed state that other tests may have changed (keeps the suite order-independent).
+                u_obj.organization_id = org.id
+                u_obj.role = role
                 u_obj.mfa_enabled = False
                 u_obj.is_active = True
                 u_obj.locked_until = None
