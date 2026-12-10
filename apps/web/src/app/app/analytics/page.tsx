@@ -87,7 +87,7 @@ export default function AppAnalyticsPage() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {Object.entries(analytics.top_channels).map(([ch, pct]) => (
                   <div key={ch} className="p-4 bg-zinc-50 rounded-xl border border-zinc-200">
-                    <span className="text-[10px] font-mono font-bold uppercase text-zinc-500">{ch}</span>
+                    <span className="text-[11px] font-mono font-bold uppercase text-zinc-500">{ch}</span>
                     <div className="text-xl font-bold font-mono text-zinc-900 mt-1">{String(pct)}</div>
                   </div>
                 ))}

@@ -1,7 +1,10 @@
 'use client';
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { Bot, Play, CheckCircle2, Code, Sparkles, Copy, Check, Loader2, Plus, ExternalLink } from 'lucide-react';
+import { Bot, Code, Copy, Check, Plus, ExternalLink } from 'lucide-react';
+import { humanize, initialsOf } from '@/lib/format';
+import { Modal } from '@/components/ui/modal';
+import { SkeletonCard } from '@/components/ui/skeleton';
 import { authFetch, getCurrentSession, API_BASE } from '@/lib/api';
 
 export default function AppAgentsPage() {
@@ -93,161 +96,118 @@ export default function AppAgentsPage() {
     setTimeout(() => setCopiedCode(false), 3000);
   };
 
+  const statusOf = (a: any) => (a?.status || 'ACTIVE').toUpperCase();
+  const statusBadge = (a: any) => {
+    const st = statusOf(a);
+    const live = st === 'ACTIVE' || st === 'DEPLOYED' || st === 'LIVE';
+    return <span className={live ? 'yc-badge-emerald' : st === 'PAUSED' || st === 'DRAFT' ? 'yc-badge-amber' : 'yc-badge'}>{live ? 'Live' : humanize(st)}</span>;
+  };
+
   return (
-    <div className="max-w-6xl mx-auto space-y-8 font-sans">
-      <div className="flex items-center justify-between border-b border-zinc-200 pb-6">
+    <div className="mx-auto max-w-6xl space-y-6">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <h1 className="yc-page-title">AI agents</h1>
           <p className="yc-page-subtitle">Your guest-facing assistants, what they can do, and how to add them to your website.</p>
         </div>
-
-        <button
-          onClick={() => setIsModalOpen(true)}
-          className="yc-btn-primary flex items-center gap-1.5 text-xs"
-        >
-          <Plus className="w-3.5 h-3.5" /> Deploy New Agent
+        <button onClick={() => setIsModalOpen(true)} className="yc-btn-primary shrink-0">
+          <Plus className="h-3.5 w-3.5" /> Create agent
         </button>
       </div>
 
       {loading ? (
-        <div className="py-16 flex flex-col items-center justify-center gap-3 text-zinc-500">
-          <Loader2 className="w-8 h-8 animate-spin text-zinc-700" />
-          <p className="text-xs">Loading agents...</p>
-        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">{[0, 1, 2].map((i) => <SkeletonCard key={i} />)}</div>
       ) : agents.length === 0 ? (
-        <div className="yc-card p-12 text-center space-y-4">
-          <Bot className="w-12 h-12 text-zinc-400 mx-auto" />
-          <h3 className="text-sm font-bold text-zinc-900">No AI Agents Deployed</h3>
-          <p className="text-xs text-zinc-500 max-w-sm mx-auto">Create and activate your first AI concierge agent to assist guests with bookings, amenities, and room requests.</p>
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="yc-btn-primary text-xs inline-flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" /> Deploy Agent
-          </button>
+        <div className="yc-card-static flex flex-col items-center px-6 py-16 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white text-zinc-500 shadow-card"><Bot className="h-5 w-5" /></div>
+          <h3 className="mt-4 text-sm font-semibold text-zinc-900">Create your first AI concierge</h3>
+          <p className="mt-1 max-w-sm text-sm text-zinc-500">It answers guest questions from your knowledge base, takes bookings and hands off to staff when needed.</p>
+          <button onClick={() => setIsModalOpen(true)} className="yc-btn-primary mt-5"><Plus className="h-3.5 w-3.5" /> Create agent</button>
         </div>
       ) : (
-        <div className="space-y-6">
-          {/* Agent Picker */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid gap-6 lg:grid-cols-[280px_1fr]">
+          <ul className="space-y-2" aria-label="Agents">
             {agents.map((a) => {
-              const isSelected = selectedAgent?.id === a.id;
+              const selected = selectedAgent?.id === a.id;
               return (
-                <div
-                  key={a.id}
-                  onClick={() => setSelectedAgent(a)}
-                  className={`yc-card p-4 cursor-pointer transition border-2 ${
-                    isSelected ? 'border-zinc-900 bg-zinc-50/50' : 'border-transparent hover:border-zinc-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-zinc-200 text-zinc-700">
-                      {a.agent_type || 'CONCIERGE'}
+                <li key={a.id}>
+                  <button
+                    onClick={() => setSelectedAgent(a)}
+                    aria-current={selected}
+                    className={`flex w-full items-center gap-3 rounded-xl p-3 text-left transition-all ${selected ? 'bg-white shadow-card ring-2 ring-brand-600' : 'bg-white/60 shadow-card hover:bg-white'}`}
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-zinc-950 text-xs font-semibold text-white shadow-inner-top">{initialsOf(a.name)}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-zinc-950">{a.name}</span>
+                      <span className="block truncate text-xs text-zinc-500">{humanize(a.agent_type) || 'Concierge'}</span>
                     </span>
-                    <span className="text-[10px] text-emerald-600 font-bold">● ACTIVE</span>
-                  </div>
-                  <h3 className="font-bold text-sm text-zinc-900">{a.name}</h3>
-                  <p className="text-xs text-zinc-500 font-mono mt-1">{a.id}</p>
-                </div>
+                    {statusBadge(a)}
+                  </button>
+                </li>
               );
             })}
-          </div>
+          </ul>
 
           {selectedAgent && (
             <div className="space-y-6">
-              {/* Active Agent Overview Card */}
-              <div className="yc-card p-6 space-y-6">
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-zinc-900 text-white flex items-center justify-center font-bold text-xl shadow-xs">
-                      🤖
-                    </div>
+              <section className="yc-card-static p-6">
+                <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                  <div className="flex items-center gap-4">
+                    <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-zinc-800 to-zinc-950 text-sm font-semibold text-white shadow-inner-top">
+                      {initialsOf(selectedAgent.name)}
+                    </span>
                     <div>
                       <div className="flex items-center gap-2">
-                        <h2 className="text-lg font-bold text-zinc-900">{selectedAgent.name}</h2>
-                        <span className="yc-badge-emerald font-mono text-[10px]">● DEPLOYED</span>
+                        <h2 className="text-lg font-semibold tracking-tight text-zinc-950">{selectedAgent.name}</h2>
+                        {statusBadge(selectedAgent)}
                       </div>
-                      <p className="text-xs text-zinc-500 mt-0.5 font-mono">ID: {selectedAgent.id}</p>
+                      <p className="mt-0.5 text-sm text-zinc-500">{humanize(selectedAgent.agent_type) || 'Concierge'} · <span className="font-mono text-xs">{selectedAgent.id}</span></p>
                     </div>
                   </div>
-
-                  <Link 
-                    href={`/guest/${selectedAgent.id}`} 
-                    target="_blank"
-                    className="yc-btn-primary px-4 py-2 text-xs flex items-center gap-1.5 self-start md:self-auto"
-                  >
-                    Open Guest View <ExternalLink className="w-3.5 h-3.5" />
+                  <Link href={`/guest/${selectedAgent.id}`} target="_blank" className="yc-btn-secondary self-start sm:self-auto">
+                    Open guest view <ExternalLink className="h-3.5 w-3.5" />
                   </Link>
                 </div>
-              </div>
+              </section>
 
-              {/* Embeddable Snippet Section */}
-              <div className="yc-card p-6 space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Code className="w-4 h-4 text-zinc-700" />
-                    <h2 className="text-sm font-bold text-zinc-900">Embeddable Web Widget Snippet</h2>
+              <section className="yc-card-static overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-3 px-6 pt-5">
+                  <div>
+                    <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-950"><Code className="h-4 w-4 text-zinc-400" /> Add to your website</h2>
+                    <p className="mt-1 text-sm text-zinc-500">
+                      Paste this just before the closing <code className="rounded bg-zinc-100 px-1 py-0.5 font-mono text-xs text-zinc-800">&lt;/body&gt;</code> tag of your site.
+                    </p>
                   </div>
-                  <button
-                    onClick={copyEmbedCode}
-                    className="yc-btn-secondary text-xs flex items-center gap-1.5"
-                  >
-                    {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copiedCode ? 'Copied Snippet' : 'Copy HTML Snippet'}
+                  <button onClick={copyEmbedCode} className="yc-btn-secondary">
+                    {copiedCode ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedCode ? 'Copied' : 'Copy code'}
                   </button>
                 </div>
-
-                <p className="text-xs text-zinc-500">
-                  Paste this snippet right before the closing <code className="text-zinc-800 bg-zinc-100 px-1 py-0.5 rounded font-mono">&lt;/body&gt;</code> tag on any guest portal or hotel website.
-                </p>
-
-                <div className="p-4 bg-zinc-950 text-zinc-100 rounded-xl font-mono text-xs overflow-x-auto shadow-inner">
-                  <pre>{embedSnippet}</pre>
-                </div>
-              </div>
+                <pre className="m-6 mt-4 overflow-x-auto rounded-xl bg-zinc-950 p-4 font-mono text-[13px] leading-relaxed text-zinc-100 shadow-inner-top">{embedSnippet}</pre>
+              </section>
             </div>
           )}
         </div>
       )}
 
-      {/* Deploy Agent Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-zinc-200">
-            <h3 className="text-base font-bold text-zinc-900 mb-4">Deploy New AI Concierge</h3>
-            <form onSubmit={handleCreateAgent} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-medium text-zinc-700 mb-1">Agent Name</label>
-                <input
-                  type="text"
-                  required
-                  value={agentName}
-                  onChange={(e) => setAgentName(e.target.value)}
-                  placeholder="e.g. Resort Host AI"
-                  className="w-full border border-zinc-200 rounded-lg p-2.5 bg-zinc-50 text-zinc-900"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={creating}
-                  className="px-4 py-2 rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50"
-                >
-                  {creating ? 'Deploying...' : 'Deploy Agent'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <Modal
+        open={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        title="Create an AI agent"
+        description="You can change its name, tools and personality later."
+        footer={
+          <>
+            <button type="button" onClick={() => setIsModalOpen(false)} className="yc-btn-secondary">Cancel</button>
+            <button type="submit" form="new-agent" disabled={creating || !agentName.trim()} className="yc-btn-primary">{creating ? 'Creating…' : 'Create agent'}</button>
+          </>
+        }
+      >
+        <form id="new-agent" onSubmit={handleCreateAgent}>
+          <label htmlFor="agent-name" className="yc-label">Agent name</label>
+          <input id="agent-name" type="text" required value={agentName} onChange={(e) => setAgentName(e.target.value)} placeholder="e.g. Front Desk Concierge" className="yc-input" />
+          <p className="mt-1.5 text-xs text-zinc-500">Guests see this name in the chat window.</p>
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -1,15 +1,16 @@
 'use client';
 import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import { API_BASE } from '@/lib/api';
 import { AuthShell, Divider, Field, FormAlert, GoogleButton, SubmitButton, startGoogleSignIn } from '@/components/auth/auth-shell';
 
 function LoginForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectPath = searchParams.get('redirect') || '/app/dashboard';
+  // Only same-site paths: blocks open redirects like ?redirect=//evil.example or /\evil.example
+  const requested = searchParams.get('redirect') || '';
+  const redirectPath = /^\/(?![\/\\])[^\s]*$/.test(requested) && !requested.startsWith('/login') ? requested : '/app/dashboard';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -32,14 +33,15 @@ function LoginForm() {
       if (!res.ok) throw new Error(data.detail || 'Incorrect email or password.');
 
       const role = data.user?.role;
-      if (role === 'SUPER_ADMIN') {
-        router.push(redirectPath.startsWith('/platform') ? redirectPath : '/platform/dashboard');
-      } else {
-        router.push(redirectPath.startsWith('/platform') ? '/app/dashboard' : redirectPath);
-      }
+      const target =
+        role === 'SUPER_ADMIN'
+          ? redirectPath.startsWith('/platform') ? redirectPath : '/platform/dashboard'
+          : redirectPath.startsWith('/platform') ? '/app/dashboard' : redirectPath;
+      // Full navigation so the route guard sees the new session cookie (a client-side push can
+      // reuse a cached pre-login redirect and bounce the user back to /login).
+      window.location.assign(target);
     } catch (err: any) {
       setError(err.message || 'Sign-in failed. Please try again.');
-    } finally {
       setLoading(false);
     }
   };

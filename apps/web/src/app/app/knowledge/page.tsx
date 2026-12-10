@@ -1,7 +1,13 @@
 'use client';
-import React, { useState, useEffect, useCallback } from 'react';
-import { Upload, FileText, Trash2, Search, BookOpen, Sparkles, ExternalLink, Plus, Eye, Loader2, CheckCircle2 } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Upload, FileText, Trash2, Search, BookOpen, Plus, Loader2 } from 'lucide-react';
 import { authFetch, getCurrentSession } from '@/lib/api';
+import { timeAgo } from '@/lib/format';
+import { Modal } from '@/components/ui/modal';
+import { useToasts } from '@/components/ui/toast';
+import { SkeletonCard } from '@/components/ui/skeleton';
+
+const ACCEPTED = '.txt,.md,.csv,.json,.pdf,.doc,.docx';
 
 export default function AppKnowledgeBasePage() {
   const [documents, setDocuments] = useState<any[]>([]);
@@ -10,7 +16,9 @@ export default function AppKnowledgeBasePage() {
   const [properties, setProperties] = useState<any[]>([]);
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>('');
   const [search, setSearch] = useState('');
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const { toast, Toasts } = useToasts();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [uploadingFile, setUploadingFile] = useState(false);
 
   // Add Knowledge Modal state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -20,10 +28,25 @@ export default function AppKnowledgeBasePage() {
 
   // View Document Modal state
   const [viewingDoc, setViewingDoc] = useState<any | null>(null);
+  const [viewLoading, setViewLoading] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<any | null>(null);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 4000);
+  const showToast = (msg: string, tone: 'success' | 'error' = 'success') => toast(msg, tone);
+
+  const openDocument = async (doc: any) => {
+    setViewingDoc({ ...doc, content: null });
+    setViewLoading(true);
+    try {
+      const res = await authFetch(`/api/v1/knowledge/documents/${doc.id}`);
+      if (!res.ok) throw new Error();
+      const full = await res.json();
+      setViewingDoc(full);
+    } catch {
+      setViewingDoc(null);
+      showToast('Couldn’t open that document.', 'error');
+    } finally {
+      setViewLoading(false);
+    }
   };
 
   const loadData = useCallback(async () => {
@@ -60,26 +83,51 @@ export default function AppKnowledgeBasePage() {
     loadData();
   }, [loadData]);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || !e.target.files[0]) return;
-    const file = e.target.files[0];
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      const content = (event.target?.result as string) || '';
-      await createDocument(file.name, content, file.name.split('.').pop() || 'txt');
-    };
-    reader.readAsText(file);
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !session?.organization_id) return;
+    if (!selectedPropertyId) {
+      showToast('Add a property first — documents belong to a property.', 'error');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('That file is larger than 10 MB.', 'error');
+      return;
+    }
+    setUploadingFile(true);
+    try {
+      const form = new FormData();
+      form.append('organization_id', session.organization_id);
+      form.append('property_id', selectedPropertyId);
+      form.append('title', file.name.replace(/\.[^.]+$/, ''));
+      form.append('file', file);
+      const res = await authFetch('/api/v1/knowledge/documents/upload', { method: 'POST', body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Upload failed.');
+      showToast(`“${file.name}” added to the knowledge base`);
+      setIsAddModalOpen(false);
+      await loadData();
+    } catch (err: any) {
+      showToast(err.message || 'Upload failed.', 'error');
+    } finally {
+      setUploadingFile(false);
+    }
   };
 
   const createDocument = async (title: string, content: string, type: string = 'txt') => {
     if (!session?.organization_id || !title.trim() || !content.trim()) return;
+    if (!selectedPropertyId) {
+      showToast('Add a property first — documents belong to a property.', 'error');
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await authFetch('/api/v1/knowledge/documents', {
         method: 'POST',
         body: JSON.stringify({
           organization_id: session.organization_id,
-          property_id: selectedPropertyId || undefined,
+          property_id: selectedPropertyId,
           title,
           content,
           document_type: type
@@ -87,14 +135,14 @@ export default function AppKnowledgeBasePage() {
       });
 
       if (res.ok) {
-        showToast(`✓ Document "${title}" indexed & vectorized for RAG.`);
+        showToast(`“${title}” added to the knowledge base`);
         setIsAddModalOpen(false);
         setDocTitle('');
         setDocContent('');
         await loadData();
       } else {
-        const err = await res.json();
-        showToast(`Error: ${err.detail || 'Failed to upload document'}`);
+        const err = await res.json().catch(() => ({}));
+        showToast(typeof err.detail === 'string' ? err.detail : 'Couldn’t add the document.', 'error');
       }
     } finally {
       setSubmitting(false);
@@ -108,220 +156,187 @@ export default function AppKnowledgeBasePage() {
       });
       if (res.ok) {
         setDocuments(prev => prev.filter(d => d.id !== id));
-        showToast(`✓ Removed document "${title}".`);
+        showToast(`“${title}” removed`);
       } else {
         const err = await res.json().catch(() => ({}));
-        showToast(`Error: ${err.detail || (err.error && err.error.message) || 'Failed to remove document'}`);
+        showToast(err.detail || (err.error && err.error.message) || 'Couldn’t remove the document.', 'error');
       }
     } catch {
-      showToast('Error removing document');
+      showToast('Couldn’t remove the document.', 'error');
     }
   };
 
   const filteredDocs = documents.filter(d =>
     (d.title || '').toLowerCase().includes(search.toLowerCase()) ||
-    (d.content || '').toLowerCase().includes(search.toLowerCase())
+    (d.preview || '').toLowerCase().includes(search.toLowerCase())
   );
 
-  return (
-    <div className="max-w-6xl mx-auto space-y-8 font-sans">
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div className="fixed bottom-5 right-5 bg-zinc-900 text-white px-4 py-3 rounded-xl shadow-lg border border-zinc-700 text-xs flex items-center gap-2 z-50">
-          <Sparkles className="w-4 h-4 text-emerald-400" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
+  const propertyName = (id?: string) => properties.find((p) => p.id === id)?.name;
 
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-zinc-200 pb-6">
+  return (
+    <div className="mx-auto max-w-6xl space-y-6">
+      <Toasts />
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <h1 className="yc-page-title">Knowledge base</h1>
           <p className="yc-page-subtitle">Policies, menus, guides and FAQs your AI concierge answers from.</p>
         </div>
-
-        <button
-          onClick={() => setIsAddModalOpen(true)}
-          className="yc-btn-primary flex items-center gap-1.5 text-xs"
-        >
-          <Plus className="w-3.5 h-3.5" /> Add Knowledge
+        <button onClick={() => setIsAddModalOpen(true)} className="yc-btn-primary shrink-0">
+          <Plus className="h-3.5 w-3.5" /> Add document
         </button>
       </div>
 
-      {/* Search Header */}
       <div className="flex items-center justify-between gap-4">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Search documents by keyword..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full bg-zinc-50 border border-zinc-200 rounded-xl pl-9 pr-4 py-2 text-xs text-zinc-800 focus:outline-none focus:border-zinc-400"
-          />
+        <div className="relative w-full max-w-sm">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+          <input type="text" placeholder="Search documents…" aria-label="Search documents" value={search} onChange={(e) => setSearch(e.target.value)} className="yc-input h-9 pl-9" />
         </div>
-
-        <span className="yc-badge font-mono text-xs">
-          {filteredDocs.length} Indexed Docs
+        <span className="shrink-0 text-sm text-zinc-500">
+          {filteredDocs.length} {filteredDocs.length === 1 ? 'document' : 'documents'}
         </span>
       </div>
 
       {loading ? (
-        <div className="py-16 flex flex-col items-center justify-center gap-3 text-zinc-500">
-          <Loader2 className="w-8 h-8 animate-spin text-zinc-700" />
-          <p className="text-xs">Loading knowledge documents...</p>
-        </div>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">{[0, 1, 2].map((i) => <SkeletonCard key={i} />)}</div>
       ) : filteredDocs.length === 0 ? (
-        <div className="yc-card p-12 text-center space-y-4">
-          <BookOpen className="w-12 h-12 text-zinc-400 mx-auto" />
-          <h3 className="text-sm font-bold text-zinc-900">No Knowledge Documents Found</h3>
-          <p className="text-xs text-zinc-500 max-w-sm mx-auto">Upload guides, rules, dining schedules, or FAQs to allow the AI concierge to answer guest questions accurately.</p>
-          <button
-            onClick={() => setIsAddModalOpen(true)}
-            className="yc-btn-primary text-xs inline-flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" /> Upload First Document
-          </button>
+        <div className="yc-card-static flex flex-col items-center px-6 py-16 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white text-zinc-500 shadow-card"><BookOpen className="h-5 w-5" /></div>
+          <h3 className="mt-4 text-sm font-semibold text-zinc-900">{search ? 'No matching documents' : 'Teach your concierge about your hotel'}</h3>
+          <p className="mt-1 max-w-sm text-sm text-zinc-500">
+            {search ? 'Try a different search.' : 'Upload policies, dining hours, house rules or FAQs. The AI answers guests only from what you add here.'}
+          </p>
+          {!search && (
+            <button onClick={() => setIsAddModalOpen(true)} className="yc-btn-primary mt-5"><Plus className="h-3.5 w-3.5" /> Add your first document</button>
+          )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredDocs.map((doc) => (
-            <div key={doc.id} className="yc-card p-5 flex flex-col justify-between space-y-4">
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 font-mono text-[10px] font-bold uppercase">
-                    {doc.document_type || 'TXT'}
-                  </span>
-                  <span className="text-[10px] text-emerald-600 font-bold font-mono">● {doc.status || 'INDEXED'}</span>
-                </div>
-                <h3 className="font-bold text-sm text-zinc-900 line-clamp-1">{doc.title}</h3>
-                <p className="text-xs text-zinc-500 mt-2 line-clamp-3">
-                  {doc.content || 'Document vectorized and available for live semantic retrieval.'}
-                </p>
-              </div>
-
-              <div className="flex items-center justify-between pt-3 border-t border-zinc-100">
-                <button
-                  onClick={() => setViewingDoc(doc)}
-                  className="text-xs font-semibold text-zinc-600 hover:text-zinc-900 flex items-center gap-1"
-                >
-                  <Eye className="w-3.5 h-3.5" /> View Content
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {filteredDocs.map((doc) => {
+            const status = (doc.status || 'INDEXED').toUpperCase();
+            const ready = status === 'INDEXED' || status === 'READY';
+            const failed = status === 'FAILED' || status === 'ERROR';
+            return (
+              <div key={doc.id} className="yc-card group flex flex-col">
+                <button onClick={() => openDocument(doc)} className="flex flex-1 flex-col p-5 text-left">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-500 ring-1 ring-inset ring-zinc-200/70">
+                      <FileText className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="truncate text-sm font-semibold text-zinc-950">{doc.title}</h3>
+                      <p className="text-xs uppercase text-zinc-400">{doc.document_type || doc.type || 'txt'}</p>
+                    </div>
+                    <span className={ready ? 'yc-badge-emerald' : failed ? 'yc-badge-rose' : 'yc-badge-amber'}>{ready ? 'Ready' : failed ? 'Failed' : 'Processing'}</span>
+                  </div>
+                  <p className="mt-3 line-clamp-3 text-[13px] leading-relaxed text-zinc-600">{doc.preview || <span className="italic text-zinc-400">No text content</span>}</p>
                 </button>
-
-                <button
-                  onClick={() => handleRemoveDoc(doc.id, doc.title)}
-                  className="p-1.5 text-zinc-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition"
-                  title="Delete Document"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Add Document Modal */}
-      {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-zinc-200">
-            <h3 className="text-base font-bold text-zinc-900 mb-4">Add Knowledge Document</h3>
-
-            <div className="space-y-4 text-xs">
-              {properties.length > 0 && (
-                <div>
-                  <label className="block font-medium text-zinc-700 mb-1">Target Property</label>
-                  <select
-                    value={selectedPropertyId}
-                    onChange={(e) => setSelectedPropertyId(e.target.value)}
-                    className="w-full border border-zinc-200 rounded-lg p-2 bg-zinc-50 text-zinc-900"
+                <div className="flex items-center justify-between border-t border-zinc-100 px-5 py-2.5 text-xs text-zinc-500">
+                  <span className="truncate">{[propertyName(doc.property_id), timeAgo(doc.created_at)].filter(Boolean).join(' · ')}</span>
+                  <button
+                    onClick={() => setConfirmDelete(doc)}
+                    className="rounded-md p-1.5 text-zinc-400 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 focus:opacity-100 group-hover:opacity-100"
+                    aria-label={`Delete ${doc.title}`}
                   >
-                    {properties.map(p => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
+                    <Trash2 className="h-4 w-4" />
+                  </button>
                 </div>
-              )}
-
-              {/* File Upload Area */}
-              <div className="border-2 border-dashed border-zinc-300 rounded-xl p-5 text-center bg-zinc-50">
-                <Upload className="w-6 h-6 text-zinc-400 mx-auto mb-2" />
-                <label className="cursor-pointer font-bold text-indigo-600 hover:text-indigo-500">
-                  Select a document file (.txt, .md, .pdf)
-                  <input
-                    type="file"
-                    accept=".txt,.md,.pdf,.docx"
-                    onChange={handleFileUpload}
-                    className="hidden"
-                  />
-                </label>
-                <p className="text-[11px] text-zinc-500 mt-1">Automatic parsing and PGVector embedding</p>
               </div>
-
-              <div className="relative flex py-1 items-center">
-                <div className="flex-grow border-t border-zinc-200"></div>
-                <span className="flex-shrink mx-3 text-zinc-400 font-mono text-[10px]">OR PASTE TEXT</span>
-                <div className="flex-grow border-t border-zinc-200"></div>
-              </div>
-
-              <div>
-                <label className="block font-medium text-zinc-700 mb-1">Document Title</label>
-                <input
-                  type="text"
-                  value={docTitle}
-                  onChange={(e) => setDocTitle(e.target.value)}
-                  placeholder="e.g. Dining Hours & Room Service"
-                  className="w-full border border-zinc-200 rounded-lg p-2 bg-zinc-50 text-zinc-900"
-                />
-              </div>
-
-              <div>
-                <label className="block font-medium text-zinc-700 mb-1">Document Content</label>
-                <textarea
-                  rows={4}
-                  value={docContent}
-                  onChange={(e) => setDocContent(e.target.value)}
-                  placeholder="Enter policies, instructions, menus, or FAQs..."
-                  className="w-full border border-zinc-200 rounded-lg p-2 bg-zinc-50 text-zinc-900"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={submitting || !docTitle.trim() || !docContent.trim()}
-                  onClick={() => createDocument(docTitle, docContent, 'txt')}
-                  className="px-4 py-2 rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50"
-                >
-                  {submitting ? 'Indexing...' : 'Index Document'}
-                </button>
-              </div>
-            </div>
-          </div>
+            );
+          })}
         </div>
       )}
 
-      {/* View Content Modal */}
-      {viewingDoc && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-xl border border-zinc-200 max-h-[80vh] flex flex-col">
-            <div className="flex items-center justify-between border-b border-zinc-200 pb-3 mb-4">
-              <h3 className="font-bold text-sm text-zinc-900">{viewingDoc.title}</h3>
-              <button onClick={() => setViewingDoc(null)} className="text-zinc-400 hover:text-zinc-600 text-xs">✕ Close</button>
+      <Modal
+        open={isAddModalOpen}
+        onClose={() => setIsAddModalOpen(false)}
+        title="Add a document"
+        description="Upload a file or paste text. Your concierge can use it within seconds."
+        footer={
+          <>
+            <button type="button" onClick={() => setIsAddModalOpen(false)} className="yc-btn-secondary">Cancel</button>
+            <button
+              type="button"
+              disabled={submitting || !selectedPropertyId || !docTitle.trim() || !docContent.trim()}
+              onClick={() => createDocument(docTitle, docContent, 'txt')}
+              className="yc-btn-primary"
+            >
+              {submitting ? 'Adding…' : 'Add text'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {properties.length > 1 && (
+            <div>
+              <label htmlFor="k-property" className="yc-label">Property</label>
+              <select id="k-property" value={selectedPropertyId} onChange={(e) => setSelectedPropertyId(e.target.value)} className="yc-input">
+                {properties.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 bg-zinc-50 rounded-xl border border-zinc-200 font-mono text-xs whitespace-pre-wrap text-zinc-800">
-              {viewingDoc.content}
-            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => fileInput.current?.click()}
+            disabled={uploadingFile || !selectedPropertyId}
+            className="flex w-full flex-col items-center rounded-xl border border-dashed border-zinc-300 bg-zinc-50/60 px-4 py-6 text-center transition-colors hover:border-brand-400 hover:bg-brand-50/30"
+          >
+            {uploadingFile ? <Loader2 className="h-5 w-5 animate-spin text-zinc-400" /> : <Upload className="h-5 w-5 text-zinc-400" />}
+            <span className="mt-2 text-sm font-medium text-zinc-900">{uploadingFile ? 'Uploading…' : 'Choose a file'}</span>
+            <span className="mt-0.5 text-xs text-zinc-500">PDF, Word, TXT, Markdown, CSV or JSON · up to 10 MB</span>
+          </button>
+          <input ref={fileInput} type="file" accept={ACCEPTED} onChange={handleFileUpload} className="hidden" />
+
+          <div className="flex items-center gap-3 text-xs text-zinc-400">
+            <span className="h-px flex-1 bg-zinc-200" /> or paste text <span className="h-px flex-1 bg-zinc-200" />
+          </div>
+
+          <div>
+            <label htmlFor="k-title" className="yc-label">Title</label>
+            <input id="k-title" type="text" value={docTitle} onChange={(e) => setDocTitle(e.target.value)} placeholder="e.g. Dining hours & room service" className="yc-input" />
+          </div>
+          <div>
+            <label htmlFor="k-content" className="yc-label">Content</label>
+            <textarea id="k-content" rows={5} value={docContent} onChange={(e) => setDocContent(e.target.value)} placeholder="Policies, timings, menus, FAQs…" className="yc-input resize-y" />
           </div>
         </div>
-      )}
+      </Modal>
+
+      <Modal open={!!viewingDoc} onClose={() => setViewingDoc(null)} title={viewingDoc?.title || ''} description={viewingDoc ? (viewingDoc.document_type || 'txt').toUpperCase() : undefined}>
+        {viewLoading || viewingDoc?.content == null ? (
+          <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-zinc-400" /></div>
+        ) : (
+          <div className="max-h-[55vh] overflow-y-auto whitespace-pre-wrap rounded-lg bg-zinc-50 p-4 text-sm leading-relaxed text-zinc-800 ring-1 ring-inset ring-zinc-200/70">
+            {viewingDoc.content || 'This document has no text content.'}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!confirmDelete}
+        onClose={() => setConfirmDelete(null)}
+        title="Delete this document?"
+        description={confirmDelete ? `“${confirmDelete.title}” will be removed and your concierge will stop using it.` : undefined}
+        footer={
+          <>
+            <button onClick={() => setConfirmDelete(null)} className="yc-btn-secondary">Cancel</button>
+            <button
+              onClick={() => {
+                const d = confirmDelete;
+                setConfirmDelete(null);
+                if (d) handleRemoveDoc(d.id, d.title);
+              }}
+              className="yc-btn-danger"
+            >
+              Delete
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-zinc-600">This can’t be undone.</p>
+      </Modal>
     </div>
   );
 }

@@ -40,6 +40,10 @@ export async function authFetch(url: string, init?: RequestInit): Promise<Respon
     ...defaultHeaders,
     ...(((init?.headers as Record<string, string>) || {})),
   };
+  // Let the browser set the multipart boundary for file uploads.
+  if (typeof FormData !== 'undefined' && init?.body instanceof FormData) {
+    delete headers['Content-Type'];
+  }
 
   const response = await fetch(requestUrl, {
     ...init,

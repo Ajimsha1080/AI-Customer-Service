@@ -191,10 +191,10 @@ export default function AppPropertiesPage() {
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2">
-                    <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-zinc-200 text-zinc-700">
+                    <span className="font-mono text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-zinc-200 text-zinc-700">
                       {p.property_type || 'HOTEL'}
                     </span>
-                    <span className="text-[10px] text-emerald-600 font-bold">● ACTIVE</span>
+                    <span className="text-[11px] text-emerald-600 font-bold">● ACTIVE</span>
                   </div>
                   <h3 className="font-bold text-sm text-zinc-900">{p.name}</h3>
                   <p className="text-xs text-zinc-500 mt-1 flex items-center gap-1">
@@ -279,7 +279,7 @@ export default function AppPropertiesPage() {
                             {item.room_type || item.cuisine || item.location || '—'}
                           </td>
                           <td className="py-3">
-                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-mono text-[10px] font-bold">
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-mono text-[11px] font-bold">
                               {item.status || item.time_slot || (item.is_available ? 'AVAILABLE' : 'BOOKED')}
                             </span>
                           </td>

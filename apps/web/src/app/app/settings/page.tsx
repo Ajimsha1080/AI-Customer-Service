@@ -205,7 +205,7 @@ export default function AppSettingsPage() {
                       <div className="font-semibold text-zinc-900">{m.full_name || m.email}</div>
                       <div className="text-[11px] text-zinc-500">{m.email}</div>
                     </div>
-                    <span className="px-2.5 py-1 rounded-md bg-zinc-100 font-mono text-[10px] font-bold text-zinc-700">
+                    <span className="px-2.5 py-1 rounded-md bg-zinc-100 font-mono text-[11px] font-bold text-zinc-700">
                       {m.role}
                     </span>
                   </div>
@@ -224,7 +224,7 @@ export default function AppSettingsPage() {
                         <div className="font-semibold text-zinc-900">{inv.email}</div>
                         <div className="text-[11px] text-zinc-500 font-mono">Role: {inv.role} • Expires: {inv.expires_at?.split('T')[0]}</div>
                       </div>
-                      <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 font-mono text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 font-mono text-[11px] font-bold">
                         PENDING
                       </span>
                     </div>

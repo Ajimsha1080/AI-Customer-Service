@@ -1,7 +1,6 @@
 'use client';
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { ArrowRight } from 'lucide-react';
 import { API_BASE } from '@/lib/api';
 import {
@@ -9,7 +8,6 @@ import {
 } from '@/components/auth/auth-shell';
 
 export default function RegisterPage() {
-  const router = useRouter();
   const [fullName, setFullName] = useState('');
   const [orgName, setOrgName] = useState('');
   const [email, setEmail] = useState('');
@@ -37,7 +35,7 @@ export default function RegisterPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Registration failed. Please try again.');
-      router.push('/app/onboarding');
+      window.location.assign('/app/onboarding');
     } catch (err: any) {
       setError(err.message || 'Something went wrong. Please try again.');
     } finally {

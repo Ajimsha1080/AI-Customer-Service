@@ -55,24 +55,24 @@ test.describe('Hospitality Agent Cloud - Embeddable Widget 2-Turn Conversation',
       }
     });
 
-    // Load blank HTML page with widget script injected
-    await page.setContent(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Guest Partner Website</title>
-        </head>
-        <body>
-          <h1>Welcome to Hotel Partner Website</h1>
-          <script src="/widget.js" data-agent-key="${agentId}" data-api-base="http://localhost:8000"></script>
-        </body>
-      </html>
-    `, { waitUntil: 'domcontentloaded' });
-
-    // Inject the actual widget.js script directly into the page
-    await page.addScriptTag({
-      path: './public/widget.js'
-    });
+    // A partner website that embeds the widget exactly like the snippet on the AI agents page.
+    // The widget file is the real public/widget.js; API calls are mocked above.
+    await page.route('http://partner-hotel.example/widget.js', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/javascript', path: './public/widget.js' })
+    );
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.route('http://partner-hotel.example/', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: `<!DOCTYPE html><html><head><title>Guest Partner Website</title></head>
+          <body><h1>Welcome to Hotel Partner Website</h1>
+          <script src="/widget.js" data-agent-key="${agentId}" data-api-base="http://api.partner-hotel.example"></script>
+          </body></html>`,
+      })
+    );
+    await page.goto('http://partner-hotel.example/');
 
     // 1. Verify launcher is present and open it
     const launcher = page.locator('#hac-launcher');
@@ -105,5 +105,6 @@ test.describe('Hospitality Agent Cloud - Embeddable Widget 2-Turn Conversation',
     // Verify Agent reply for turn 2
     await expect(page.locator('.hac-message-agent:has-text("Late check-out can be requested")')).toBeVisible({ timeout: 5000 });
     expect(turns).toBe(2);
+    expect(errors).toEqual([]);
   });
 });

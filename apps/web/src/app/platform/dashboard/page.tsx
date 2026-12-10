@@ -127,15 +127,15 @@ export default function PlatformDashboardPage() {
   const getStatusBadge = (status: string) => {
     const s = status.toUpperCase();
     if (s.includes('ONLINE') || s.includes('ACTIVE') || s.includes('CONNECTED') || s.includes('OPERATIONAL')) {
-      return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />● {s}</span>;
+      return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />● {s}</span>;
     }
     if (s.includes('SYNCING') || s.includes('UPDATING')) {
-      return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-blue-50 text-blue-700 border border-blue-200"><span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-spin" />● {s}</span>;
+      return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-blue-50 text-blue-700 border border-blue-200"><span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-spin" />● {s}</span>;
     }
     if (s.includes('WARNING') || s.includes('DEGRADED')) {
-      return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-50 text-amber-700 border border-amber-200">● {s}</span>;
+      return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-amber-50 text-amber-700 border border-amber-200">● {s}</span>;
     }
-    return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-rose-50 text-rose-700 border border-rose-200">● {s}</span>;
+    return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-rose-50 text-rose-700 border border-rose-200">● {s}</span>;
   };
 
   return (
@@ -157,7 +157,7 @@ export default function PlatformDashboardPage() {
       {/* Operator Banner Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-zinc-200 pb-6 gap-4">
         <div>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-800 text-[10px] font-mono font-semibold uppercase tracking-wider mb-2">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-800 text-[11px] font-mono font-semibold uppercase tracking-wider mb-2">
             <span>⚡ Platform Operator Control Plane</span>
           </div>
           <h1 className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums flex items-center gap-3">
@@ -192,7 +192,7 @@ export default function PlatformDashboardPage() {
             <p className="text-zinc-400 mt-0.5">Stream carries operational status & telemetry metadata only. Resident PII, chat conversations, and ERP API tokens are strictly filtered out.</p>
           </div>
         </div>
-        <span className="text-[10px] font-mono bg-zinc-800 px-2.5 py-1 rounded border border-zinc-700 text-zinc-300 shrink-0">Zero PII Stream</span>
+        <span className="text-[11px] font-mono bg-zinc-800 px-2.5 py-1 rounded border border-zinc-700 text-zinc-300 shrink-0">Zero PII Stream</span>
       </div>
 
       {/* LIVE PLATFORM STATUS Grid */}
@@ -260,7 +260,7 @@ export default function PlatformDashboardPage() {
             <h3 className="text-xs font-bold text-zinc-900 uppercase tracking-wider font-mono flex items-center gap-2">
               <Building2 className="w-4 h-4 text-zinc-600" /> Live Organization Monitor
             </h3>
-            <span className="text-[10px] font-mono bg-zinc-100 text-zinc-600 px-2 py-0.5 rounded font-semibold">
+            <span className="text-[11px] font-mono bg-zinc-100 text-zinc-600 px-2 py-0.5 rounded font-semibold">
               {orgs.length} Total
             </span>
           </div>
@@ -304,7 +304,7 @@ export default function PlatformDashboardPage() {
                       <span className="text-zinc-900 font-bold truncate max-w-[150px]">{o.name}</span>
                       {getStatusBadge(o.status || 'ONLINE')}
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-zinc-500 font-mono mt-2">
+                    <div className="flex items-center justify-between text-[11px] text-zinc-500 font-mono mt-2">
                       <span>Slug: {o.slug || 'tenant'}</span>
                       <span className="text-emerald-600">Sync: 100%</span>
                     </div>
@@ -325,7 +325,7 @@ export default function PlatformDashboardPage() {
               <p className="text-[11px] text-zinc-500 mt-0.5">Live operational events pushed via Server-Sent Events (SSE)</p>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-100 text-zinc-600 border border-zinc-200">
+              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-100 text-zinc-600 border border-zinc-200">
                 {filteredEvents.length} Events
               </span>
             </div>
@@ -350,7 +350,7 @@ export default function PlatformDashboardPage() {
                     </div>
                     <p className="text-zinc-700 text-[11px] font-normal leading-relaxed">{evt.summary}</p>
                   </div>
-                  <span className="text-[10px] text-zinc-400 whitespace-nowrap shrink-0 flex items-center gap-1 font-mono">
+                  <span className="text-[11px] text-zinc-400 whitespace-nowrap shrink-0 flex items-center gap-1 font-mono">
                     <Clock className="w-3 h-3" />
                     {evt.timestamp || 'Just now'}
                   </span>

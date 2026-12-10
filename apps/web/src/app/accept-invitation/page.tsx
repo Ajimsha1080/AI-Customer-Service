@@ -1,13 +1,12 @@
 'use client';
 import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { ArrowRight } from 'lucide-react';
 import { API_BASE } from '@/lib/api';
 import { AuthShell, Field, FormAlert, FullPageSpinner, PasswordChecklist, SubmitButton, passwordMeetsPolicy } from '@/components/auth/auth-shell';
 
 function AcceptInvitationForm() {
-  const router = useRouter();
   const token = useSearchParams().get('token') || '';
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
@@ -31,7 +30,7 @@ function AcceptInvitationForm() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || 'This invitation has expired or was already used.');
-      router.push('/app/dashboard');
+      window.location.assign('/app/dashboard');
     } catch (err: any) {
       setError(err.message || 'Something went wrong.');
     } finally {

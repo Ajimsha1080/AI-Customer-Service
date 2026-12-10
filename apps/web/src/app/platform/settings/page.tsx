@@ -75,7 +75,7 @@ export default function PlatformSettingsPage() {
             <div>
               <div className="flex justify-between items-center mb-1">
                 <label className="text-zinc-700 font-semibold">Sarvam AI API Key (Indic LLM & Voice)</label>
-                <span className={`text-[10px] font-sans px-2 py-0.5 rounded ${credentials?.sarvam_api_key_configured ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
+                <span className={`text-[11px] font-sans px-2 py-0.5 rounded ${credentials?.sarvam_api_key_configured ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
                   {credentials?.sarvam_api_key_configured ? 'Configured' : 'Not Set'}
                 </span>
               </div>
@@ -90,7 +90,7 @@ export default function PlatformSettingsPage() {
             <div>
               <div className="flex justify-between items-center mb-1">
                 <label className="text-zinc-700 font-semibold">OpenAI API Secret Key</label>
-                <span className={`text-[10px] font-sans px-2 py-0.5 rounded ${credentials?.openai_api_key_configured ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
+                <span className={`text-[11px] font-sans px-2 py-0.5 rounded ${credentials?.openai_api_key_configured ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
                   {credentials?.openai_api_key_configured ? 'Configured' : 'Not Set'}
                 </span>
               </div>
@@ -105,7 +105,7 @@ export default function PlatformSettingsPage() {
             <div>
               <div className="flex justify-between items-center mb-1">
                 <label className="text-zinc-700 font-semibold">Anthropic API Secret Key</label>
-                <span className={`text-[10px] font-sans px-2 py-0.5 rounded ${credentials?.anthropic_api_key_configured ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
+                <span className={`text-[11px] font-sans px-2 py-0.5 rounded ${credentials?.anthropic_api_key_configured ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
                   {credentials?.anthropic_api_key_configured ? 'Configured' : 'Not Set'}
                 </span>
               </div>

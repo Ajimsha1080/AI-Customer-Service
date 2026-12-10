@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { Users, Building2, Search, CheckCircle2, ShieldCheck, UserPlus, Loader2 } from 'lucide-react';
 import { authFetch, getCurrentSession } from '@/lib/api';
+import { humanize } from '@/lib/format';
 
 export default function HostelResidentsPage() {
   const [residents, setResidents] = useState<any[]>([]);
@@ -98,37 +99,30 @@ export default function HostelResidentsPage() {
 
   return (
     <div className="max-w-6xl mx-auto space-y-8 font-sans">
-      <div className="flex items-center justify-between border-b border-zinc-200 pb-6">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <h1 className="yc-page-title">Guests & residents</h1>
           <p className="yc-page-subtitle">Guest profiles, room allocations, payment status and contact details.</p>
         </div>
-
-        <div className="flex items-center gap-3">
-          <span className="yc-badge-emerald font-mono text-xs px-3.5 py-1 font-semibold">
-            ● {residents.length} Registered Guests
-          </span>
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="yc-btn-primary flex items-center gap-1.5 text-xs"
-          >
-            <UserPlus className="w-4 h-4" /> Register Guest
-          </button>
-        </div>
+        <button onClick={() => setIsModalOpen(true)} className="yc-btn-primary shrink-0">
+          <UserPlus className="h-3.5 w-3.5" /> Add guest
+        </button>
       </div>
 
       {/* Search & Actions Header */}
       <div className="flex items-center justify-between gap-4">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="relative w-full max-w-sm">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
           <input
             type="text"
-            placeholder="Search by name, room number, or block..."
+            placeholder="Search by name or room…"
+            aria-label="Search guests"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full bg-zinc-50 border border-zinc-200 rounded-xl pl-9 pr-4 py-2 text-xs text-zinc-800 focus:outline-none focus:border-zinc-400"
+            className="yc-input h-9 pl-9"
           />
         </div>
+        <span className="shrink-0 text-sm text-zinc-500">{residents.length} {residents.length === 1 ? 'guest' : 'guests'}</span>
       </div>
 
       {loading ? (
@@ -143,43 +137,29 @@ export default function HostelResidentsPage() {
           <p className="text-xs text-zinc-500 max-w-sm mx-auto">No resident or guest records found for this property. Click &quot;Register Guest&quot; to add your first guest record.</p>
         </div>
       ) : (
-        <div className="yc-card p-6 space-y-4">
-          <h2 className="text-sm font-bold text-zinc-900">Guest Roster</h2>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs font-sans">
-              <thead className="text-zinc-500 border-b border-zinc-200 font-mono text-[11px]">
-                <tr>
-                  <th className="pb-3 font-semibold">NAME</th>
-                  <th className="pb-3 font-semibold">ROOM & BLOCK</th>
-                  <th className="pb-3 font-semibold">CONTACT</th>
-                  <th className="pb-3 font-semibold">STATUS</th>
-                  <th className="pb-3 font-semibold text-right">FEES</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100">
-                {filteredResidents.map((r) => (
-                  <tr key={r.id} className="hover:bg-zinc-50/50 transition">
-                    <td className="py-3 font-semibold text-zinc-900">{r.name}</td>
-                    <td className="py-3 text-zinc-600 font-mono">{r.room_number} ({r.block})</td>
-                    <td className="py-3 text-zinc-500">{r.email || r.phone || '—'}</td>
-                    <td className="py-3">
-                      <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-mono text-[10px] font-bold">
-                        {r.status || 'ACTIVE'}
-                      </span>
-                    </td>
-                    <td className="py-3 text-right">
-                      <span className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-bold ${
-                        r.fee_status === 'PAID' ? 'bg-zinc-100 text-zinc-700' : 'bg-amber-100 text-amber-800'
-                      }`}>
-                        {r.fee_status || 'PAID'}
-                      </span>
-                    </td>
+        <div className="yc-card-static overflow-x-auto">
+          <table className="yc-table min-w-[640px]">
+            <thead>
+              <tr><th>Name</th><th>Room</th><th>Contact</th><th>Status</th><th className="text-right">Fees</th></tr>
+            </thead>
+            <tbody>
+              {filteredResidents.map((r) => {
+                const status = (r.status || 'ACTIVE').toUpperCase();
+                const fee = (r.fee_status || 'PAID').toUpperCase();
+                const paid = fee.startsWith('PAID');
+                const overdue = fee.includes('OVERDUE') || fee.includes('UNPAID');
+                return (
+                  <tr key={r.id}>
+                    <td className="font-medium text-zinc-950">{r.name}</td>
+                    <td>{r.room_number}{r.block ? <span className="text-zinc-400"> · {r.block}</span> : null}</td>
+                    <td className="text-zinc-500">{r.email || r.phone || '—'}</td>
+                    <td><span className={status === 'ACTIVE' ? 'yc-badge-emerald' : 'yc-badge'}>{humanize(status)}</span></td>
+                    <td className="text-right"><span className={paid ? 'yc-badge' : overdue ? 'yc-badge-rose' : 'yc-badge-amber'}>{humanize(fee)}</span></td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
 

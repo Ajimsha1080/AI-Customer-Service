@@ -1,319 +1,285 @@
 'use client';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { MessageSquare, User, Bot, CheckCircle2, AlertCircle, PhoneCall, Send, ShieldAlert, Tag, UserCheck, Loader2 } from 'lucide-react';
-import { API_BASE, authFetch, getCurrentSession } from '@/lib/api';
+import { ArrowLeft, Bot, Inbox, Loader2, Send, UserCheck } from 'lucide-react';
+import { API_BASE, authFetch } from '@/lib/api';
+import { initialsOf, shortId, timeAgo } from '@/lib/format';
+import { useToasts } from '@/components/ui/toast';
 
-export default function AppConversationsInboxPage() {
+type Sender = 'guest' | 'agent' | 'staff';
+
+function senderOf(m: any): Sender {
+  const t = String(m.sender_type || '').toLowerCase();
+  if (t === 'staff') return 'staff';
+  if (t === 'agent' || t === 'ai' || t === 'assistant') return 'agent';
+  return 'guest';
+}
+
+const isTakenOver = (c: any) => !!c && (c.status === 'HUMAN_STAFF_TAKEN_OVER' || c.is_human_takeover);
+
+export default function StaffInboxPage() {
   const [conversations, setConversations] = useState<any[]>([]);
   const [messages, setMessages] = useState<any[]>([]);
   const [selectedConv, setSelectedConv] = useState<string>('');
-  const [isHumanTakeover, setIsHumanTakeover] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [loading, setLoading] = useState(true);
-  const [session, setSession] = useState<any>(null);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [takingOver, setTakingOver] = useState(false);
+  const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
   const eventSourceRef = useRef<EventSource | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const { toast, Toasts } = useToasts();
 
   const loadConversations = useCallback(async () => {
     try {
-      const sess = await getCurrentSession();
-      setSession(sess);
       const res = await authFetch('/api/v1/conversations');
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          setConversations(data);
-          if (data.length > 0) {
-            setSelectedConv(prev => {
-              if (!prev) {
-                setIsHumanTakeover(data[0].status === 'HUMAN_STAFF_TAKEN_OVER' || data[0].is_human_takeover);
-                return data[0].id;
-              }
-              return prev;
-            });
-          }
-        }
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        data.sort((a, b) => new Date(b.time || 0).getTime() - new Date(a.time || 0).getTime());
+        setConversations(data);
+        setSelectedConv((prev) => prev || (data[0]?.id ?? ''));
       }
-    } catch (err) {
-      console.error("Error loading conversations:", err);
+    } catch {
+      toast('Couldn’t load conversations. Please refresh.', 'error');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     loadConversations();
   }, [loadConversations]);
 
-  const loadMessages = async (convId: string) => {
-    if (!convId) return;
-    try {
-      const res = await authFetch(`/api/v1/conversations/${convId}/messages`);
-      if (res.ok) {
-        const data = await res.json();
-        setMessages(Array.isArray(data) ? data : []);
-      }
-    } catch (err) {
-      console.error("Error loading messages:", err);
-    }
-  };
-
   useEffect(() => {
-    if (selectedConv) {
-      loadMessages(selectedConv);
-    }
+    if (!selectedConv) return;
+    setLoadingMessages(true);
+    authFetch(`/api/v1/conversations/${selectedConv}/messages`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((data) => setMessages(Array.isArray(data) ? data : []))
+      .catch(() => setMessages([]))
+      .finally(() => setLoadingMessages(false));
   }, [selectedConv]);
 
-  // Connect to realtime SSE stream with ticket
   useEffect(() => {
-    async function initRealtime() {
+    endRef.current?.scrollIntoView({ block: 'end' });
+  }, [messages]);
+
+  // Realtime: new guest/agent/staff messages and new conversations
+  useEffect(() => {
+    let closed = false;
+    (async () => {
       try {
         const ticketRes = await authFetch('/api/v1/realtime/ticket', { method: 'POST' });
-        if (!ticketRes.ok) return;
+        if (!ticketRes.ok || closed) return;
         const { ticket } = await ticketRes.json();
-
-        const sseUrl = `${API_BASE}/api/v1/live-updates/events?ticket=${ticket}`;
-        const es = new EventSource(sseUrl);
+        const es = new EventSource(`${API_BASE}/api/v1/live-updates/events?ticket=${ticket}`);
         eventSourceRef.current = es;
-
         es.onmessage = (e) => {
           try {
             const parsed = JSON.parse(e.data);
             const data = parsed.data || parsed;
-            if (data.conversation_id === selectedConv) {
-              if (parsed.type === 'STAFF_REPLY' || parsed.type === 'GUEST_MESSAGE' || parsed.type === 'MESSAGE') {
-                setMessages(prev => {
-                  if (prev.some(m => m.id === data.message_id || m.id === data.id)) return prev;
-                  return [...prev, {
-                    id: data.message_id || data.id || `msg_${Date.now()}`,
-                    conversation_id: data.conversation_id,
-                    sender_type: data.sender_type || 'user',
-                    content: data.content,
-                    created_at: new Date().toISOString()
-                  }];
-                });
-              }
+            if (data.conversation_id === selectedConv && ['STAFF_REPLY', 'GUEST_MESSAGE', 'MESSAGE'].includes(parsed.type)) {
+              setMessages((prev) =>
+                prev.some((m) => m.id === data.message_id || m.id === data.id)
+                  ? prev
+                  : [...prev, { id: data.message_id || data.id || `msg_${Date.now()}`, conversation_id: data.conversation_id, sender_type: data.sender_type || 'guest', content: data.content, created_at: new Date().toISOString() }]
+              );
             }
-            if (parsed.type === 'CONVERSATION_CREATED' || parsed.type === 'GUEST_MESSAGE') {
-              loadConversations();
-            }
+            if (parsed.type === 'CONVERSATION_CREATED' || parsed.type === 'GUEST_MESSAGE') loadConversations();
           } catch {}
         };
-      } catch (err) {
-        console.error("Error establishing realtime inbox listener:", err);
-      }
-    }
-
-    initRealtime();
-
+      } catch {}
+    })();
     return () => {
-      if (eventSourceRef.current) {
-        eventSourceRef.current.close();
-      }
+      closed = true;
+      eventSourceRef.current?.close();
     };
   }, [selectedConv, loadConversations]);
 
-  const activeConv = conversations.find(c => c.id === selectedConv) || (conversations.length > 0 ? conversations[0] : null);
+  const activeConv = conversations.find((c) => c.id === selectedConv) || null;
+  const takenOver = isTakenOver(activeConv);
 
   const handleTakeover = async () => {
-    if (!activeConv) return;
+    if (!activeConv || takenOver) return;
+    setTakingOver(true);
     try {
-      const res = await authFetch(`/api/v1/conversations/${activeConv.id}/takeover`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: 'Staff Takeover' })
-      });
-      if (res.ok) {
-        setIsHumanTakeover(true);
-        setConversations(prev => prev.map(c => c.id === activeConv.id ? { ...c, status: 'HUMAN_STAFF_TAKEN_OVER', is_human_takeover: true } : c));
-      }
-    } catch (err) {
-      console.error("Error executing human takeover:", err);
+      const res = await authFetch(`/api/v1/conversations/${activeConv.id}/takeover`, { method: 'POST', body: JSON.stringify({ reason: 'Staff takeover' }) });
+      if (!res.ok) throw new Error();
+      setConversations((prev) => prev.map((c) => (c.id === activeConv.id ? { ...c, status: 'HUMAN_STAFF_TAKEN_OVER', is_human_takeover: true } : c)));
+      toast('You’re now replying — the AI is paused for this guest');
+    } catch {
+      toast('Couldn’t take over this conversation.', 'error');
+    } finally {
+      setTakingOver(false);
     }
   };
 
-  const handleSendMessage = async () => {
-    if (!chatInput.trim() || !activeConv) return;
+  const handleSendMessage = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!chatInput.trim() || !activeConv || !takenOver) return;
     const text = chatInput;
-    setChatInput('');
+    setSending(true);
     try {
-      const res = await authFetch(`/api/v1/conversations/${activeConv.id}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: text })
-      });
-      if (res.ok) {
-        const newMsg = await res.json();
-        setMessages(prev => {
-          if (prev.some(m => m.id === newMsg.id)) return prev;
-          return [...prev, newMsg];
-        });
-      }
-    } catch (err) {
-      console.error("Error sending staff message:", err);
+      const res = await authFetch(`/api/v1/conversations/${activeConv.id}/messages`, { method: 'POST', body: JSON.stringify({ content: text }) });
+      if (!res.ok) throw new Error();
+      const newMsg = await res.json();
+      setChatInput('');
+      setMessages((prev) => (prev.some((m) => m.id === newMsg.id) ? prev : [...prev, newMsg]));
+    } catch {
+      toast('Message not sent. Please try again.', 'error');
+    } finally {
+      setSending(false);
     }
+  };
+
+  const select = (id: string) => {
+    setSelectedConv(id);
+    setMobileView('chat');
   };
 
   return (
-    <div className="h-[calc(100vh-120px)] grid grid-cols-1 lg:grid-cols-12 gap-4 font-sans overflow-hidden">
-      {/* LEFT COLUMN: Conversation List */}
-      <div className="lg:col-span-3 bg-white border border-zinc-200 rounded-2xl flex flex-col overflow-hidden shadow-xs">
-        <div className="p-4 border-b border-zinc-200 bg-zinc-50 flex items-center justify-between">
-          <h2 className="font-bold text-sm text-zinc-900">Staff Inbox</h2>
-          <span className="yc-badge">
-            {conversations.length} Active
-          </span>
-        </div>
+    <div className="-mx-4 -my-6 flex h-[calc(100dvh-56px)] sm:-mx-6 lg:-mx-8 lg:-my-8">
+      <Toasts />
 
-        <div className="flex-1 overflow-y-auto divide-y divide-zinc-200">
+      {/* Conversation list */}
+      <aside className={`${mobileView === 'chat' ? 'hidden' : 'flex'} w-full flex-col border-r border-zinc-200/70 bg-white md:flex md:w-80 md:shrink-0`}>
+        <div className="flex h-14 items-center justify-between border-b border-zinc-100 px-4">
+          <h2 className="text-sm font-semibold text-zinc-950">Conversations</h2>
+          <span className="text-xs text-zinc-500">{conversations.length}</span>
+        </div>
+        <div className="flex-1 overflow-y-auto">
           {loading ? (
-            <div className="p-8 flex justify-center text-zinc-400">
-              <Loader2 className="w-5 h-5 animate-spin" />
-            </div>
+            <div className="flex justify-center p-8"><Loader2 className="h-5 w-5 animate-spin text-zinc-400" /></div>
           ) : conversations.length === 0 ? (
-            <div className="p-8 text-center text-xs text-zinc-400">
-              No active conversations yet. Guest chats will appear here in real-time.
+            <div className="flex flex-col items-center px-6 py-16 text-center">
+              <Inbox className="h-6 w-6 text-zinc-300" />
+              <p className="mt-3 text-sm font-medium text-zinc-900">No conversations yet</p>
+              <p className="mt-1 text-sm text-zinc-500">Guest chats appear here in real time.</p>
             </div>
           ) : (
-            conversations.map((c) => {
-              const isSelected = c.id === selectedConv;
-              return (
-                <div 
-                  key={c.id} 
-                  onClick={() => {
-                    setSelectedConv(c.id);
-                    setIsHumanTakeover(c.status === 'HUMAN_STAFF_TAKEN_OVER' || c.is_human_takeover);
-                  }}
-                  className={`p-4 cursor-pointer transition-colors ${
-                    isSelected ? 'bg-zinc-100 border-l-4 border-zinc-900' : 'hover:bg-zinc-50'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-bold text-xs text-zinc-900 truncate">
-                      {c.guest || 'Guest'}
-                    </span>
-                    <span className="text-[10px] text-zinc-400 font-mono">
-                      {c.status === 'HUMAN_STAFF_TAKEN_OVER' ? 'HUMAN' : 'AI'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-zinc-500 truncate font-mono">{c.id}</p>
-                </div>
-              );
-            })
+            <ul className="divide-y divide-zinc-100" aria-label="Conversation list">
+              {conversations.map((c) => {
+                const selected = c.id === selectedConv;
+                return (
+                  <li key={c.id}>
+                    <button
+                      onClick={() => select(c.id)}
+                      aria-current={selected}
+                      className={`relative flex w-full items-center gap-3 px-4 py-3 text-left transition-colors ${selected ? 'bg-brand-50/60' : 'hover:bg-zinc-50'}`}
+                    >
+                      {selected && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-brand-600" />}
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-semibold text-zinc-600 ring-1 ring-zinc-200">
+                        {initialsOf(c.guest)}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-medium text-zinc-900">{c.guest || 'Guest'}</span>
+                          <span className="shrink-0 text-[11px] text-zinc-400">{timeAgo(c.time)}</span>
+                        </span>
+                        <span className="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-500">
+                          {isTakenOver(c) ? (
+                            <><UserCheck className="h-3 w-3 text-amber-600" /> Staff replying</>
+                          ) : (
+                            <><Bot className="h-3 w-3 text-brand-600" /> AI handling</>
+                          )}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </div>
-      </div>
+      </aside>
 
-      {/* CENTER COLUMN: Active Chat Feed */}
-      <div className="lg:col-span-6 bg-white border border-zinc-200 rounded-2xl flex flex-col justify-between overflow-hidden shadow-xs">
+      {/* Chat */}
+      <section className={`${mobileView === 'list' ? 'hidden' : 'flex'} min-w-0 flex-1 flex-col bg-zinc-50 md:flex`}>
         {activeConv ? (
           <>
-            {/* Chat Header with Human Takeover Switch */}
-            <div className="p-4 border-b border-zinc-200 bg-white flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-full bg-zinc-900 text-white font-bold flex items-center justify-center text-xs shadow-xs">
-                  {(activeConv.guest || 'G').charAt(0)}
-                </div>
-                <div>
-                  <h3 className="font-bold text-sm text-zinc-900">{activeConv.guest || 'Guest'}</h3>
-                  <p className="text-[10px] text-zinc-500 font-medium font-mono">{activeConv.id}</p>
-                </div>
-              </div>
-
-              <button
-                onClick={handleTakeover}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
-                  isHumanTakeover 
-                    ? 'bg-amber-500 text-white shadow-xs' 
-                    : 'yc-btn-secondary'
-                }`}
-              >
-                <UserCheck className="w-3.5 h-3.5" />
-                {isHumanTakeover ? 'Staff Controlling' : 'Take Over Chat'}
+            <div className="flex h-14 items-center gap-3 border-b border-zinc-200/70 bg-white px-4">
+              <button onClick={() => setMobileView('list')} className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 md:hidden" aria-label="Back to conversations">
+                <ArrowLeft className="h-4 w-4" />
               </button>
-            </div>
-
-            {/* Messages */}
-            <div className="flex-1 p-6 space-y-4 overflow-y-auto bg-zinc-50/50">
-              {messages.length === 0 ? (
-                <div className="text-center text-xs text-zinc-400 py-8">No messages in this conversation yet.</div>
+              <div className="min-w-0 flex-1">
+                <h3 className="truncate text-sm font-semibold text-zinc-950">{activeConv.guest || 'Guest'}</h3>
+                <p className="truncate text-xs text-zinc-500">Conversation {shortId(activeConv.id)} · started {timeAgo(activeConv.time)}</p>
+              </div>
+              {takenOver ? (
+                <span className="yc-badge-amber"><UserCheck className="h-3 w-3" /> You’re replying</span>
               ) : (
-                messages.map((m: any) => {
-                  const isStaff = m.sender_type === 'STAFF';
-                  const isAgent = m.sender_type === 'agent' || m.sender_type === 'ai';
-                  return (
-                    <div key={m.id} className={`flex ${isStaff ? 'justify-end' : 'justify-start'}`}>
-                      <div className={`p-4 rounded-2xl text-xs max-w-[80%] shadow-xs ${
-                        isStaff 
-                          ? 'bg-amber-600 text-white font-medium' 
-                          : isAgent 
-                            ? 'bg-zinc-900 text-white font-medium' 
-                            : 'bg-white border border-zinc-200 text-zinc-800'
-                      }`}>
-                        <div className="text-[10px] opacity-75 font-mono mb-1">
-                          {isStaff ? 'Staff Member' : isAgent ? 'AI Concierge' : (activeConv.guest || 'Guest')}
-                        </div>
-                        {m.content}
-                      </div>
-                    </div>
-                  );
-                })
+                <button onClick={handleTakeover} disabled={takingOver} className="yc-btn-primary">
+                  {takingOver ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserCheck className="h-3.5 w-3.5" />} Take over
+                </button>
               )}
             </div>
 
-            {/* Input Bar */}
-            <div className="p-4 border-t border-zinc-200 bg-white flex items-center gap-3">
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') handleSendMessage(); }}
-                placeholder={isHumanTakeover ? "Reply directly to guest as staff..." : "Agent auto-pilot active. Take over to type..."}
-                className="flex-1 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-xs text-zinc-900 focus:outline-none focus:border-zinc-400"
-              />
-              <button 
-                onClick={handleSendMessage}
-                className="yc-btn-primary p-2.5"
-              >
-                <Send className="w-4 h-4" />
-              </button>
+            <div className="flex-1 overflow-y-auto">
+              <div className="mx-auto max-w-3xl space-y-3 px-4 py-6">
+                {loadingMessages ? (
+                  <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-zinc-400" /></div>
+                ) : messages.length === 0 ? (
+                  <p className="py-10 text-center text-sm text-zinc-500">No messages yet.</p>
+                ) : (
+                  messages.map((m: any) => {
+                    const who = senderOf(m);
+                    const right = who !== 'guest';
+                    return (
+                      <div key={m.id} className={`flex flex-col ${right ? 'items-end' : 'items-start'}`}>
+                        <span className="mb-1 px-1 text-[11px] text-zinc-400">
+                          {who === 'staff' ? 'Staff' : who === 'agent' ? 'AI concierge' : activeConv.guest || 'Guest'}
+                          {m.created_at ? ` · ${timeAgo(m.created_at)}` : ''}
+                        </span>
+                        <div
+                          className={`max-w-[80%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                            who === 'guest'
+                              ? 'rounded-tl-md bg-white text-zinc-800 shadow-card'
+                              : who === 'agent'
+                              ? 'rounded-tr-md bg-brand-50 text-brand-950 ring-1 ring-inset ring-brand-100'
+                              : 'rounded-tr-md bg-zinc-950 text-white'
+                          }`}
+                        >
+                          {m.content}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+                <div ref={endRef} />
+              </div>
             </div>
+
+            <form onSubmit={handleSendMessage} className="border-t border-zinc-200/70 bg-white p-3">
+              {takenOver ? (
+                <div className="mx-auto flex max-w-3xl items-center gap-2">
+                  <label htmlFor="staff-reply" className="sr-only">Reply</label>
+                  <input
+                    id="staff-reply"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    placeholder="Reply to the guest…"
+                    className="yc-input h-10 flex-1"
+                    autoComplete="off"
+                  />
+                  <button type="submit" disabled={sending || !chatInput.trim()} className="yc-btn-primary h-10 w-10 p-0" aria-label="Send reply">
+                    {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                  </button>
+                </div>
+              ) : (
+                <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 rounded-lg bg-zinc-50 px-4 py-2.5 text-sm text-zinc-600 ring-1 ring-inset ring-zinc-200/70">
+                  <span className="flex items-center gap-2"><Bot className="h-4 w-4 text-brand-600" /> The AI concierge is handling this conversation.</span>
+                  <button type="button" onClick={handleTakeover} disabled={takingOver} className="shrink-0 text-sm font-medium text-zinc-950 underline decoration-zinc-300 underline-offset-4 hover:decoration-zinc-950">
+                    Take over to reply
+                  </button>
+                </div>
+              )}
+            </form>
           </>
         ) : (
-          <div className="flex items-center justify-center h-full text-xs text-zinc-400">
-            Select a conversation from the left inbox to view.
-          </div>
+          <div className="flex flex-1 items-center justify-center text-sm text-zinc-500">{loading ? '' : 'Select a conversation'}</div>
         )}
-      </div>
-
-      {/* RIGHT COLUMN: Guest CRM Context Drawer */}
-      <div className="lg:col-span-3 bg-white border border-zinc-200 rounded-2xl p-5 flex flex-col justify-between text-xs overflow-y-auto space-y-6 shadow-xs">
-        <div>
-          <h3 className="font-bold text-xs text-zinc-900 border-b border-zinc-200 pb-3 mb-4 uppercase tracking-wider font-mono">
-            Guest CRM Profile
-          </h3>
-
-          {activeConv ? (
-            <div className="space-y-4 text-zinc-700">
-              <div>
-                <span className="text-zinc-500 block text-[10px] font-mono uppercase">GUEST NAME</span>
-                <span className="text-zinc-900 font-bold">{activeConv.guest || 'Guest'}</span>
-              </div>
-
-              <div>
-                <span className="text-zinc-500 block text-[10px] font-mono uppercase">CONVERSATION ID</span>
-                <span className="text-zinc-900 font-semibold font-mono">{activeConv.id}</span>
-              </div>
-
-              <div>
-                <span className="text-zinc-500 block text-[10px] font-mono uppercase">AI AGENT</span>
-                <span className="text-zinc-900 font-medium font-mono">{activeConv.agent_id}</span>
-              </div>
-            </div>
-          ) : (
-            <div className="text-zinc-400 text-xs">No profile selected.</div>
-          )}
-        </div>
-      </div>
+      </section>
     </div>
   );
 }
