@@ -327,13 +327,22 @@ class PostgresPgVectorStore(VectorStoreInterface):
             added_ids.append(chunk_id)
         return added_ids
 
-    async def add_documents(self, documents: List[Dict[str, Any]], organization_id: str, property_id: str, agent_id: Optional[str] = None) -> List[str]:
+    async def add_documents(self, documents: List[Dict[str, Any]], organization_id: str, property_id: str, agent_id: Optional[str] = None, replace_document_id: Optional[str] = None) -> List[str]:
         if not documents:
             return []
         # Embed everything first (batched) so a provider failure never leaves partial DB state.
         embeddings = await self.embedder.embed_documents_async([d.get("content", "") for d in documents])
         session, is_local_session = await self._get_session(organization_id)
         try:
+            if replace_document_id:
+                # Re-ingesting a whole document (e.g. a retried worker job) replaces its chunks
+                # instead of appending duplicates that would crowd out other documents in search.
+                owned = await session.execute(
+                    select(Document.id).where(Document.id == replace_document_id, Document.organization_id == organization_id)
+                )
+                if owned.scalar_one_or_none() is not None:
+                    await session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == replace_document_id))
+                    await session.flush()
             added_ids = await self._write_chunks(session, documents, embeddings, organization_id, property_id, agent_id)
             await session.commit()
             return added_ids
@@ -464,6 +473,7 @@ class RAGVectorService(PostgresPgVectorStore):
             organization_id=metadata.get("organization_id", ""),
             property_id=metadata.get("property_id", ""),
             agent_id=metadata.get("agent_id"),
+            replace_document_id=doc_id,
         )
 
     async def bm25_search_async(self, query: str, organization_id: str, property_id: str, top_k: int = 5, agent_id: Optional[str] = None) -> List[Dict[str, Any]]:

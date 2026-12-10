@@ -86,7 +86,7 @@ def decode_sso_state(state: str) -> dict:
 @router.get("/config")
 async def get_sso_config(
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Retrieves SSO configuration for the authenticated tenant."""
     if not current_user.organization_id:
@@ -127,7 +127,7 @@ async def get_sso_config(
 async def update_sso_config(
     req: SSOConfigUpdateRequest,
     current_user: User = Depends(require_permission("sso:manage")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Configures or updates SAML 2.0 / OIDC Identity Provider integration."""
     stmt = select(SSOConfig).where(SSOConfig.organization_id == current_user.organization_id)
@@ -185,7 +185,7 @@ async def update_sso_config(
 async def verify_domain(
     req: VerifyDomainRequest,
     current_user: User = Depends(require_permission("sso:manage")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Verifies domain ownership for tenant-enforced SSO provisioning."""
     stmt = select(SSOConfig).where(SSOConfig.organization_id == current_user.organization_id)
@@ -225,7 +225,7 @@ async def verify_domain(
 async def initiate_sso_login(
     org_id: str,
     request: Request,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Initiates SSO redirect flow for an organization with PKCE, nonce, and InResponseTo tracking."""
     await set_tenant_context(db, org_id)
@@ -277,7 +277,7 @@ async def saml_sso_callback(
     req: SAMLCallbackRequest,
     request: Request,
     response: Response,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Handles SAML 2.0 assertion callback with strict cryptographic validation, replay protection, and tenant isolation."""
     if not req.relay_state:
@@ -444,7 +444,7 @@ async def oidc_sso_callback(
     req: OIDCCallbackRequest,
     request: Request,
     response: Response,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Handles OIDC callback with PKCE, nonce, and ID-token signature validation."""
     state_data = decode_sso_state(req.state)

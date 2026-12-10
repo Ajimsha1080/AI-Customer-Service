@@ -27,7 +27,7 @@ class UpdateCustomRoleRequest(BaseModel):
 @router.get("")
 async def list_custom_roles(
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Lists all custom defined roles for the organization."""
     stmt = select(CustomRole).where(CustomRole.organization_id == current_user.organization_id)
@@ -48,7 +48,7 @@ async def list_custom_roles(
 async def create_custom_role(
     req: CreateCustomRoleRequest,
     current_user: User = Depends(require_permission("roles:manage")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Creates a new granular custom role within the organization.
     Restricts permissions to permission catalogue, rejecting wildcard '*' and permissions above creator's own.
@@ -103,7 +103,7 @@ async def update_custom_role(
     role_id: str,
     req: UpdateCustomRoleRequest,
     current_user: User = Depends(require_permission("roles:manage")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Updates an existing custom role's permissions or description."""
     stmt = select(CustomRole).where(CustomRole.id == role_id, CustomRole.organization_id == current_user.organization_id)
@@ -155,7 +155,7 @@ async def update_custom_role(
 async def delete_custom_role(
     role_id: str,
     current_user: User = Depends(require_permission("roles:manage")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Deletes a custom role."""
     stmt = select(CustomRole).where(CustomRole.id == role_id, CustomRole.organization_id == current_user.organization_id)

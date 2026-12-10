@@ -65,7 +65,7 @@ async def _verify_superadmin_sse(request: Request, ticket: Optional[str] = None,
 async def platform_realtime_events_stream(
     request: Request,
     ticket: Optional[str] = Query(None),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Server-Sent Events (SSE) stream for Super Admin real-time platform telemetry with ticket/cookie auth and replay."""
     is_authorized = await _verify_superadmin_sse(request, ticket, db=db)
@@ -114,7 +114,7 @@ async def platform_realtime_events_stream(
     )
 
 @router.get("/telemetry")
-async def get_platform_telemetry(current_user: User = Depends(get_super_admin_user), db: AsyncSession = Depends(get_db)):
+async def get_platform_telemetry(current_user: User = Depends(get_super_admin_user), db: AsyncSession = Depends(get_db, scope="function")):
     """Fetch accurate aggregated platform telemetry for Super Admin control plane."""
     from services.database.models import AgentStatus, LiveUpdate, Message
 
@@ -246,7 +246,7 @@ async def impersonate_organization(
     org_id: str,
     request: Request,
     current_user: User = Depends(get_super_admin_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Enables Platform Super Admin to assume customer-approved support session."""
     from services.database.audit import record_audit_log_async
@@ -350,7 +350,7 @@ async def search_organizations(
     search: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=200),
     current_user: User = Depends(get_super_admin_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Platform operator tenant search with filtering."""
     stmt = select(Organization)
@@ -381,7 +381,7 @@ async def suspend_organization(
     org_id: str,
     reason: str = Query("Billing or security policy suspension"),
     current_user: User = Depends(get_super_admin_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Platform operator suspends tenant with immutable audit logging."""
     from services.database.audit import record_audit_log_async
@@ -409,7 +409,7 @@ async def suspend_organization(
 async def unsuspend_organization(
     org_id: str,
     current_user: User = Depends(get_super_admin_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Platform operator reinstates suspended tenant."""
     from services.database.audit import record_audit_log_async
@@ -439,7 +439,7 @@ async def override_organization_plan(
     plan_name: str = Query(..., pattern="^(FREE|STARTER|GROWTH|PRO|ENTERPRISE)$"),
     reason: str = Query("Manual contract override"),
     current_user: User = Depends(get_super_admin_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Overrides tenant subscription plan with audit trail."""
     from services.database.models import Subscription
@@ -570,7 +570,7 @@ async def get_platform_infrastructure_settings(
 async def update_platform_infrastructure_settings(
     req: PlatformSettingsUpdateRequest,
     current_user: User = Depends(get_super_admin_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Updates platform provider keys (super-admin only) and returns masked values."""
     updated_fields = []
@@ -622,7 +622,7 @@ class BreakGlassRequest(BaseModel):
 async def request_break_glass_access(
     req: BreakGlassRequest,
     current_user: User = Depends(get_super_admin_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Super Admin requests break-glass emergency access to a customer tenant. Requires a second Super Admin's approval."""
     if len(req.reason.strip()) < 10:
@@ -678,7 +678,7 @@ async def request_break_glass_access(
 async def approve_break_glass_access(
     request_id: str,
     current_user: User = Depends(get_super_admin_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """A second, distinct Super Admin approves a break-glass access request (Strict Two-Person Rule)."""
     from services.common.redis_service import get_redis_client_sync
@@ -743,7 +743,7 @@ async def approve_break_glass_access(
 async def verify_platform_audit_log_chain(
     org_id: str,
     current_user: User = Depends(get_super_admin_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Platform Super Admin cryptographically verifies tenant audit log chain integrity."""
     from services.database.audit import verify_audit_log_chain

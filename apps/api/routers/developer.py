@@ -33,7 +33,7 @@ class CreateWebhookRequest(BaseModel):
 async def create_api_key(
     req: CreateApiKeyRequest,
     current_user: User = Depends(require_permission("org:write")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Generates a scoped API key. The raw secret is returned ONLY ONCE."""
     raw_secret = secrets.token_urlsafe(32)
@@ -81,7 +81,7 @@ async def create_api_key(
 @router.get("/api-keys")
 async def list_api_keys(
     current_user: User = Depends(require_permission("org:read")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Lists active API keys for the current organization."""
     stmt = select(ApiKey).where(
@@ -110,7 +110,7 @@ async def list_api_keys(
 async def revoke_api_key(
     key_id: str,
     current_user: User = Depends(require_permission("org:write")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Revokes an API key immediately."""
     stmt = select(ApiKey).where(
@@ -140,7 +140,7 @@ async def revoke_api_key(
 async def subscribe_webhook(
     req: CreateWebhookRequest,
     current_user: User = Depends(require_permission("org:write")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Registers customer webhook subscription with generated HMAC secret."""
     secret = secrets.token_hex(24)
@@ -167,7 +167,7 @@ async def subscribe_webhook(
 async def test_webhook_delivery(
     sub_id: str,
     current_user: User = Depends(require_permission("org:write")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Triggers an HMAC-signed test ping to customer webhook endpoint."""
     stmt = select(WebhookSubscription).where(

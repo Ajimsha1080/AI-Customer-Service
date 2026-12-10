@@ -169,7 +169,7 @@ class ComplaintWebhookPayload(BaseModel):
 async def handle_bounce_webhook(
     request: Request,
     payload_data: Dict[str, Any] = Depends(verify_email_webhook_auth),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Processes verified bounce webhooks from SES/SendGrid; suppresses future dispatches and updates user state."""
     # Extract email from direct payload or nested SNS SES Notification
@@ -220,7 +220,7 @@ async def handle_bounce_webhook(
 async def handle_complaint_webhook(
     request: Request,
     payload_data: Dict[str, Any] = Depends(verify_email_webhook_auth),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Processes verified spam complaint webhooks from SES/SendGrid; adds to suppression list."""
     clean_email = None

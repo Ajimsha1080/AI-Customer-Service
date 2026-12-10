@@ -148,7 +148,12 @@ async def tenant_scope(session: AsyncSession, tenant_id: str) -> AsyncIterator[A
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    """Primary Write Database Dependency."""
+    """Primary Write Database Dependency.
+
+    Always use as ``Depends(get_db, scope="function")``. With the default (request) scope,
+    FastAPI sends the response *before* this commit runs, so a client can be told "success"
+    for a write that then fails to commit, and can race its own follow-up request ahead of it.
+    """
     async with AsyncSessionLocal() as session:
         try:
             yield session

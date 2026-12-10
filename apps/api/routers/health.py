@@ -30,7 +30,7 @@ async def liveness_check():
     }
 
 @router.get("/health/startup")
-async def startup_check(db: AsyncSession = Depends(get_db)):
+async def startup_check(db: AsyncSession = Depends(get_db, scope="function")):
     """Startup probe: verifies database connectivity before traffic routing."""
     try:
         await db.execute(text("SELECT 1"))
@@ -57,7 +57,7 @@ async def security_txt():
 
 @router.get("/ready")
 @router.get("/health/ready")
-async def readiness_check(db: AsyncSession = Depends(get_db)):
+async def readiness_check(db: AsyncSession = Depends(get_db, scope="function")):
     """Readiness probe that actually pings DB, Redis, and Vector Store."""
     # 1. Real DB Ping
     db_status = "connected"
@@ -118,7 +118,7 @@ async def readiness_check(db: AsyncSession = Depends(get_db)):
     return content
 
 @router.get("/status")
-async def public_status_page(db: AsyncSession = Depends(get_db)):
+async def public_status_page(db: AsyncSession = Depends(get_db, scope="function")):
     """Public Status Page fed by real infrastructure checks and active incidents."""
     from services.operations.incident_manager import incident_manager
     from services.tasks.worker import list_dlq_jobs
@@ -166,7 +166,7 @@ async def public_incidents_log():
 
 async def verify_internal_metrics_access(
     request: Request,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Enforces that metrics scrape endpoints are strictly internal-only or Super Admin."""
     client_ip = extract_client_ip(request)
@@ -201,7 +201,7 @@ async def prometheus_metrics(_auth: bool = Depends(verify_internal_metrics_acces
 @router.get("/metrics")
 @router.get("/api/v1/metrics")
 async def metrics(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     _auth: bool = Depends(verify_internal_metrics_access)
 ):
     """Internal / Super Admin metrics endpoint."""

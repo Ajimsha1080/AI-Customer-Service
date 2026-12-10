@@ -28,3 +28,7 @@ ENV/
 
 # Antigravity system logs
 .system_generated/
+
+# Playwright output
+apps/web/test-results/
+apps/web/playwright-report/

@@ -76,7 +76,7 @@ async def list_subprocessors(
 async def record_data_subject_consent(
     req: ConsentRecordRequest,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Records verifiable consent under GDPR Article 7 / India DPDP Act 2023."""
     await record_audit_log_async(
@@ -101,7 +101,7 @@ async def record_data_subject_consent(
 async def export_data_subject_records(
     req: DataSubjectExportRequest,
     current_user: User = Depends(require_permission("audit:read")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """GDPR Article 15 Data Subject Access Request (DSAR) machine-readable export."""
     org_id = current_user.organization_id
@@ -168,7 +168,7 @@ async def export_data_subject_records(
 async def export_data_subject_zip(
     req: DataSubjectExportRequest,
     current_user: User = Depends(require_permission("audit:read")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """GDPR Article 15 Data Subject Access Request (DSAR) export as a ZIP archive of JSON files."""
     from services.operations.retention import generate_gdpr_export_zip
@@ -229,7 +229,7 @@ async def export_data_subject_zip(
 async def erase_data_subject_records(
     req: DataSubjectErasureRequest,
     current_user: User = Depends(require_permission("org:write")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """GDPR Article 17 Right to Erasure ('Right to be Forgotten')."""
     if not req.confirmation:
@@ -290,7 +290,7 @@ async def erase_data_subject_records(
 @router.get("/audit-logs/export")
 async def export_audit_logs_to_siem(
     current_user: User = Depends(require_permission("audit:read")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Streams verified append-only audit trail for customer SIEM integration (Splunk, Datadog, S3)."""
     org_id = current_user.organization_id
@@ -337,7 +337,7 @@ async def export_audit_logs_to_siem(
 async def export_tenant_bundle(
     org_id: str,
     current_user: User = Depends(require_permission("org:write")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Generates complete data export bundle for tenant offboarding or regulatory audit."""
     if current_user.organization_id != org_id and current_user.role != "SUPER_ADMIN":
@@ -368,7 +368,7 @@ async def execute_retention_purge_endpoint(
     req: RetentionPurgeRequest,
     organization_id: Optional[str] = None,
     current_user: User = Depends(require_permission("org:write")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Executes or enqueues audited data retention purge honoring legal hold."""
     target_org = organization_id or current_user.organization_id

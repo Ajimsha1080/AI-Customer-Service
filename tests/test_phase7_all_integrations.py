@@ -27,3 +27,18 @@ async def test_background_worker_task():
     res = await async_ingest_and_embed_document({}, "doc_task_01", "Test Doc", "Sample text", {"organization_id": "org_azure_group", "property_id": "prop_azure_palm_resort"})
     assert res["status"] == "SUCCESS"
     assert res["doc_id"] == "doc_task_01"
+
+
+@pytest.mark.asyncio
+async def test_background_ingest_is_idempotent_on_retry():
+    """A retried ingestion job must replace the document's chunks, not duplicate them."""
+    from sqlalchemy import select, func
+    from services.database.session import AsyncSessionLocal, set_tenant_context
+    from services.database.models import DocumentChunk
+    meta = {"organization_id": "org_azure_group", "property_id": "prop_azure_palm_resort"}
+    for _ in range(3):
+        await async_ingest_and_embed_document({}, "doc_idem_retry", "Retry Doc", "Checkout is at 11 AM.", meta)
+    async with AsyncSessionLocal() as db:
+        await set_tenant_context(db, "org_azure_group")
+        n = (await db.execute(select(func.count()).select_from(DocumentChunk).where(DocumentChunk.document_id == "doc_idem_retry"))).scalar()
+    assert n == 1

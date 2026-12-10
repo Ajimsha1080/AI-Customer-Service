@@ -30,7 +30,7 @@ metering_service = SaaSMeteringService()
 
 @public_router.get("/agents/{agent_id}")
 @limiter.limit("60/minute")
-async def get_public_agent(request: Request, agent_id: str, db: AsyncSession = Depends(get_db)):
+async def get_public_agent(request: Request, agent_id: str, db: AsyncSession = Depends(get_db, scope="function")):
     agent = await lookup_agent_public(db, agent_id)
     if not agent:
         raise HTTPException(
@@ -120,7 +120,7 @@ async def _verify_and_get_agent(agent_id: str, current_user: User, db: AsyncSess
     return agent
 
 @router.post("")
-async def create_agent(req: CreateAgentRequest, current_user: User = Depends(require_permission("agent:write")), db: AsyncSession = Depends(get_db)):
+async def create_agent(req: CreateAgentRequest, current_user: User = Depends(require_permission("agent:write")), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, req.organization_id)
 
     # H7: Validate property_id strictly belongs to the caller's organization
@@ -184,7 +184,7 @@ async def create_agent(req: CreateAgentRequest, current_user: User = Depends(req
     return agent
 
 @router.put("/{agent_id}")
-async def update_agent(agent_id: str, req: UpdateAgentConfigRequest, current_user: User = Depends(require_permission("agent:write")), db: AsyncSession = Depends(get_db)):
+async def update_agent(agent_id: str, req: UpdateAgentConfigRequest, current_user: User = Depends(require_permission("agent:write")), db: AsyncSession = Depends(get_db, scope="function")):
     agt = await _verify_and_get_agent(agent_id, current_user, db, require_mutation=True)
     
     if req.name:
@@ -240,7 +240,7 @@ async def list_agents(
     limit: int = 50,
     offset: int = 0,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(Agent).where(Agent.organization_id == org_id)
@@ -260,7 +260,7 @@ async def list_agents(
     ]
 
 @router.get("/{agent_id}")
-async def get_agent(agent_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_agent(agent_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     agent = await _verify_and_get_agent(agent_id, current_user, db, require_mutation=False)
     
     cfg_stmt = select(AgentConfig).where(AgentConfig.agent_id == agent_id)
@@ -285,28 +285,28 @@ async def get_agent(agent_id: str, current_user: User = Depends(get_current_user
     }
 
 @router.post("/{agent_id}/validate")
-async def validate_agent(agent_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def validate_agent(agent_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     await _verify_and_get_agent(agent_id, current_user, db, require_mutation=False)
     valid, msg = await agent_sdk.validateAgent(agent_id)
     return {"agent_id": agent_id, "is_valid": valid, "message": msg}
 
 @router.post("/{agent_id}/deploy")
-async def deploy_agent(agent_id: str, current_user: User = Depends(require_permission("agent:write")), db: AsyncSession = Depends(get_db)):
+async def deploy_agent(agent_id: str, current_user: User = Depends(require_permission("agent:write")), db: AsyncSession = Depends(get_db, scope="function")):
     await _verify_and_get_agent(agent_id, current_user, db, require_mutation=True)
     return await agent_sdk.deployAgent(agent_id)
 
 @router.post("/{agent_id}/pause")
-async def pause_agent(agent_id: str, current_user: User = Depends(require_permission("agent:write")), db: AsyncSession = Depends(get_db)):
+async def pause_agent(agent_id: str, current_user: User = Depends(require_permission("agent:write")), db: AsyncSession = Depends(get_db, scope="function")):
     await _verify_and_get_agent(agent_id, current_user, db, require_mutation=True)
     return await agent_sdk.pauseAgent(agent_id)
 
 @router.post("/{agent_id}/resume")
-async def resume_agent(agent_id: str, current_user: User = Depends(require_permission("agent:write")), db: AsyncSession = Depends(get_db)):
+async def resume_agent(agent_id: str, current_user: User = Depends(require_permission("agent:write")), db: AsyncSession = Depends(get_db, scope="function")):
     await _verify_and_get_agent(agent_id, current_user, db, require_mutation=True)
     return await agent_sdk.resumeAgent(agent_id)
 
 @router.post("/{agent_id}/disable")
-async def disable_agent(agent_id: str, current_user: User = Depends(require_permission("agent:write")), db: AsyncSession = Depends(get_db)):
+async def disable_agent(agent_id: str, current_user: User = Depends(require_permission("agent:write")), db: AsyncSession = Depends(get_db, scope="function")):
     await _verify_and_get_agent(agent_id, current_user, db, require_mutation=True)
     return await agent_sdk.disableAgent(agent_id)
 
@@ -351,7 +351,7 @@ async def _resolve_or_create_guest_conversation(
 
 @router.post("/{agent_id}/chat", tags=["Data Plane - Agent Execution"])
 @limiter.limit("30/minute")
-async def agent_chat(request: Request, agent_id: str, req: AgentChatRequest, db: AsyncSession = Depends(get_db)):
+async def agent_chat(request: Request, agent_id: str, req: AgentChatRequest, db: AsyncSession = Depends(get_db, scope="function")):
     # Strict agent lookup & organization validation
     agent = await lookup_agent_public(db, agent_id)
     if not agent:
@@ -563,7 +563,7 @@ async def agent_chat(request: Request, agent_id: str, req: AgentChatRequest, db:
 
 @router.post("/{agent_id}/chat/stream", tags=["Data Plane - Agent Execution"])
 @limiter.limit("30/minute")
-async def agent_chat_stream(request: Request, agent_id: str, req: AgentChatRequest, db: AsyncSession = Depends(get_db)):
+async def agent_chat_stream(request: Request, agent_id: str, req: AgentChatRequest, db: AsyncSession = Depends(get_db, scope="function")):
     """Server-Sent Events streaming guest chat endpoint with persistence and token streaming."""
     agent = await lookup_agent_public(db, agent_id)
     if not agent:

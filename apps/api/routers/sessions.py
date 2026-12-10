@@ -30,7 +30,7 @@ class SessionResponse(BaseModel):
 async def list_active_sessions(
     current_user: User = Depends(get_current_user),
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Lists all active logged-in devices and sessions for the current user."""
     stmt = (
@@ -66,7 +66,7 @@ async def list_active_sessions(
 async def terminate_session(
     session_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Remotely terminates a specific active session."""
     revoked = await revoke_user_session(db=db, session_id=session_id, user_id=current_user.id)
@@ -92,7 +92,7 @@ async def terminate_session(
 async def terminate_other_sessions(
     current_user: User = Depends(get_current_user),
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Remotely terminates all active sessions except the current caller session."""
     current_token_hash = _hash_token(credentials.credentials) if credentials and credentials.credentials else None

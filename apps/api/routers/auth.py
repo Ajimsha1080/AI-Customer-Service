@@ -114,7 +114,7 @@ def clear_auth_cookies(response: Response) -> None:
 
 @router.post("/register")
 @limiter.limit("10/minute")
-async def register(request: Request, req: RegisterRequest, response: Response, db: AsyncSession = Depends(get_db)):
+async def register(request: Request, req: RegisterRequest, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
     """Registers a new tenant. ALWAYS provisions a brand-new Organization with a server-generated slug.
     The creator is designated as the tenant OWNER.
     """
@@ -196,7 +196,7 @@ async def register(request: Request, req: RegisterRequest, response: Response, d
     }
 
 @router.post("/accept-invitation")
-async def accept_invitation(req: AcceptInvitationRequest, response: Response, db: AsyncSession = Depends(get_db)):
+async def accept_invitation(req: AcceptInvitationRequest, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
     """Accepts an organization invitation using a verified token to join an existing tenant."""
     inv_row = await lookup_invitation_by_token(db, req.invitation_token)
 
@@ -308,7 +308,7 @@ async def accept_invitation(req: AcceptInvitationRequest, response: Response, db
 
 @router.post("/login")
 @limiter.limit("30/minute")
-async def login(request: Request, req: LoginRequest, response: Response, db: AsyncSession = Depends(get_db)):
+async def login(request: Request, req: LoginRequest, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
     client_ip = extract_client_ip(request)
     await check_login_lockout(req.email, client_ip)
     user = await lookup_user_by_email(db, req.email)
@@ -446,7 +446,7 @@ async def get_google_auth_url(redirect_uri: Optional[str] = None):
     return {"auth_url": auth_url, "client_id": settings.GOOGLE_CLIENT_ID, "state": state, "redirect_uri": server_redirect_uri}
 
 @router.post("/google/callback")
-async def google_auth_callback(req: GoogleAuthCallbackRequest, db: AsyncSession = Depends(get_db)):
+async def google_auth_callback(req: GoogleAuthCallbackRequest, db: AsyncSession = Depends(get_db, scope="function")):
     """Exchanges Google OAuth authorization code for session tokens with strict token verification."""
     # 0.3 Enforce OAuth state verification against CSRF
     if not req.state or not verify_oauth_state(req.state):
@@ -567,14 +567,14 @@ async def google_auth_callback(req: GoogleAuthCallbackRequest, db: AsyncSession 
     }
 
 @router.post("/logout")
-async def logout(req: LogoutRequest, response: Response, db: AsyncSession = Depends(get_db)):
+async def logout(req: LogoutRequest, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
     if req.refresh_token:
         await revoke_refresh_token(req.refresh_token, db=db)
     clear_auth_cookies(response)
     return {"message": "Successfully logged out and token invalidated."}
 
 @router.post("/refresh")
-async def refresh(req: RefreshTokenRequest, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+async def refresh(req: RefreshTokenRequest, request: Request, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
     """Rotates refresh token on every use, detecting token reuse and revoking the family."""
     payload = await decode_refresh_token_async(req.refresh_token, db=db)
     user_id = payload.get("sub")
@@ -635,7 +635,7 @@ async def get_me(current_user: User = Depends(get_current_user)):
 
 @router.post("/forgot-password")
 @limiter.limit("5/minute")
-async def forgot_password(request: Request, req: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
+async def forgot_password(request: Request, req: ForgotPasswordRequest, db: AsyncSession = Depends(get_db, scope="function")):
     """Generates a secure password reset token (timing-safe response with anti-enumeration protection)."""
     user = await lookup_user_by_email(db, req.email)
 
@@ -666,7 +666,7 @@ async def forgot_password(request: Request, req: ForgotPasswordRequest, db: Asyn
 
 @router.post("/reset-password")
 @limiter.limit("5/minute")
-async def reset_password(request: Request, req: ResetPasswordRequest, db: AsyncSession = Depends(get_db)):
+async def reset_password(request: Request, req: ResetPasswordRequest, db: AsyncSession = Depends(get_db, scope="function")):
     """Validates reset token, enforces single-use invalidation, revokes all sessions, and updates password."""
     from jose import jwt, JWTError
     validate_password_policy(req.new_password)
@@ -745,7 +745,7 @@ async def reset_password(request: Request, req: ResetPasswordRequest, db: AsyncS
     return {"message": "Password successfully reset. Please log in with your new password."}
 
 @router.post("/verify-email")
-async def verify_email(req: VerifyEmailRequest, db: AsyncSession = Depends(get_db)):
+async def verify_email(req: VerifyEmailRequest, db: AsyncSession = Depends(get_db, scope="function")):
     """Verifies user email token with single-use invalidation."""
     from jose import jwt, JWTError
     try:
@@ -785,7 +785,7 @@ class ResendVerificationRequest(BaseModel):
     email: str
 
 @router.post("/resend-verification")
-async def resend_email_verification(req: ResendVerificationRequest, db: AsyncSession = Depends(get_db)):
+async def resend_email_verification(req: ResendVerificationRequest, db: AsyncSession = Depends(get_db, scope="function")):
     """Generates and sends a new isolated email verification token."""
     clean_email = req.email.strip().lower()
     user = await lookup_user_by_email(db, clean_email)

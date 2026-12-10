@@ -27,7 +27,7 @@ async def list_conversations(
     limit: int = 50,
     offset: int = 0,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(Conversation).where(Conversation.organization_id == org_id)
@@ -61,7 +61,7 @@ async def takeover_conversation(
     conversation_id: str,
     req: HumanTakeoverRequest,
     current_user: User = Depends(require_permission("conversations:write")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """0.4 Conversation Takeover: Staff ID derived from authenticated principal, 404 for foreign conversations."""
     stmt = select(Conversation).where(Conversation.id == conversation_id)
@@ -102,7 +102,7 @@ async def takeover_conversation(
 async def get_conversation_messages(
     conversation_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Retrieves full turn history for a conversation."""
     stmt = select(Conversation).where(Conversation.id == conversation_id)
@@ -132,7 +132,7 @@ async def send_staff_message(
     conversation_id: str,
     req: StaffReplyRequest,
     current_user: User = Depends(require_permission("conversations:write")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Staff inbox reply endpoint: persists message from staff into conversation history and relays via pubsub."""
     stmt = select(Conversation).where(Conversation.id == conversation_id)

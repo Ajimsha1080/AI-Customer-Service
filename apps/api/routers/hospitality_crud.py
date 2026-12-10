@@ -190,7 +190,7 @@ async def list_rooms(
     cursor: Optional[str] = None,
     limit: int = 50,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(Room).where(Room.organization_id == org_id)
@@ -202,7 +202,7 @@ async def list_rooms(
 async def create_room(
     data: RoomCreate,
     current_user: User = Depends(require_role(UserRole.STAFF)),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, data.organization_id)
     await _verify_property_ownership(data.property_id, org_id, db)
@@ -227,7 +227,7 @@ async def create_room(
 async def get_room(
     room_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Room).where(Room.id == room_id, Room.organization_id == org_id)
@@ -242,7 +242,7 @@ async def update_room(
     room_id: str,
     data: RoomUpdate,
     current_user: User = Depends(require_role(UserRole.STAFF)),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Room).where(Room.id == room_id, Room.organization_id == org_id)
@@ -261,7 +261,7 @@ async def update_room(
 async def delete_room(
     room_id: str,
     current_user: User = Depends(require_role(UserRole.ADMIN)),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Room).where(Room.id == room_id, Room.organization_id == org_id)
@@ -283,7 +283,7 @@ async def list_facilities(
     cursor: Optional[str] = None,
     limit: int = 50,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(Facility).where(Facility.organization_id == org_id)
@@ -295,7 +295,7 @@ async def list_facilities(
 async def create_facility(
     data: FacilityCreate,
     current_user: User = Depends(require_role(UserRole.STAFF)),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, data.organization_id)
     await _verify_property_ownership(data.property_id, org_id, db)
@@ -316,7 +316,7 @@ async def create_facility(
     return facility
 
 @router.get("/api/v1/facilities/{facility_id}")
-async def get_facility(facility_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_facility(facility_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Facility).where(Facility.id == facility_id, Facility.organization_id == org_id)
     res = await db.execute(stmt)
@@ -326,7 +326,7 @@ async def get_facility(facility_id: str, current_user: User = Depends(get_curren
     return fac
 
 @router.put("/api/v1/facilities/{facility_id}")
-async def update_facility(facility_id: str, data: FacilityUpdate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db)):
+async def update_facility(facility_id: str, data: FacilityUpdate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Facility).where(Facility.id == facility_id, Facility.organization_id == org_id)
     res = await db.execute(stmt)
@@ -341,7 +341,7 @@ async def update_facility(facility_id: str, data: FacilityUpdate, current_user: 
     return fac
 
 @router.delete("/api/v1/facilities/{facility_id}")
-async def delete_facility(facility_id: str, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db)):
+async def delete_facility(facility_id: str, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Facility).where(Facility.id == facility_id, Facility.organization_id == org_id)
     res = await db.execute(stmt)
@@ -362,7 +362,7 @@ async def list_restaurants(
     cursor: Optional[str] = None,
     limit: int = 50,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(Restaurant).where(Restaurant.organization_id == org_id)
@@ -371,7 +371,7 @@ async def list_restaurants(
     return await paginate_query(db=db, stmt=stmt, model=Restaurant, limit=limit, cursor=cursor, response=response)
 
 @router.post("/api/v1/restaurants", status_code=status.HTTP_201_CREATED)
-async def create_restaurant(data: RestaurantCreate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db)):
+async def create_restaurant(data: RestaurantCreate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, data.organization_id)
     await _verify_property_ownership(data.property_id, org_id, db)
     actual_cuisine = data.cuisine_type or data.cuisine or "Multicuisine"
@@ -406,7 +406,7 @@ async def create_restaurant(data: RestaurantCreate, current_user: User = Depends
     }
 
 @router.get("/api/v1/restaurants/{restaurant_id}")
-async def get_restaurant(restaurant_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_restaurant(restaurant_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Restaurant).where(Restaurant.id == restaurant_id, Restaurant.organization_id == org_id)
     res = await db.execute(stmt)
@@ -416,7 +416,7 @@ async def get_restaurant(restaurant_id: str, current_user: User = Depends(get_cu
     return rest
 
 @router.put("/api/v1/restaurants/{restaurant_id}")
-async def update_restaurant(restaurant_id: str, data: RestaurantUpdate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db)):
+async def update_restaurant(restaurant_id: str, data: RestaurantUpdate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Restaurant).where(Restaurant.id == restaurant_id, Restaurant.organization_id == org_id)
     res = await db.execute(stmt)
@@ -431,7 +431,7 @@ async def update_restaurant(restaurant_id: str, data: RestaurantUpdate, current_
     return rest
 
 @router.delete("/api/v1/restaurants/{restaurant_id}")
-async def delete_restaurant(restaurant_id: str, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db)):
+async def delete_restaurant(restaurant_id: str, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Restaurant).where(Restaurant.id == restaurant_id, Restaurant.organization_id == org_id)
     res = await db.execute(stmt)
@@ -452,7 +452,7 @@ async def list_activities(
     cursor: Optional[str] = None,
     limit: int = 50,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(Activity).where(Activity.organization_id == org_id)
@@ -461,7 +461,7 @@ async def list_activities(
     return await paginate_query(db=db, stmt=stmt, model=Activity, limit=limit, cursor=cursor, response=response)
 
 @router.post("/api/v1/activities", status_code=status.HTTP_201_CREATED)
-async def create_activity(data: ActivityCreate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db)):
+async def create_activity(data: ActivityCreate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, data.organization_id)
     await _verify_property_ownership(data.property_id, org_id, db)
     act_title = data.title or data.name or "Activity"
@@ -496,7 +496,7 @@ async def create_activity(data: ActivityCreate, current_user: User = Depends(req
     }
 
 @router.get("/api/v1/activities/{activity_id}")
-async def get_activity(activity_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_activity(activity_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Activity).where(Activity.id == activity_id, Activity.organization_id == org_id)
     res = await db.execute(stmt)
@@ -506,7 +506,7 @@ async def get_activity(activity_id: str, current_user: User = Depends(get_curren
     return act
 
 @router.put("/api/v1/activities/{activity_id}")
-async def update_activity(activity_id: str, data: ActivityUpdate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db)):
+async def update_activity(activity_id: str, data: ActivityUpdate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Activity).where(Activity.id == activity_id, Activity.organization_id == org_id)
     res = await db.execute(stmt)
@@ -521,7 +521,7 @@ async def update_activity(activity_id: str, data: ActivityUpdate, current_user: 
     return act
 
 @router.delete("/api/v1/activities/{activity_id}")
-async def delete_activity(activity_id: str, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db)):
+async def delete_activity(activity_id: str, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Activity).where(Activity.id == activity_id, Activity.organization_id == org_id)
     res = await db.execute(stmt)
@@ -542,7 +542,7 @@ async def list_rate_plans(
     cursor: Optional[str] = None,
     limit: int = 50,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(RatePlan).where(RatePlan.organization_id == org_id)
@@ -551,7 +551,7 @@ async def list_rate_plans(
     return await paginate_query(db=db, stmt=stmt, model=RatePlan, limit=limit, cursor=cursor, response=response)
 
 @router.post("/api/v1/rate-plans", status_code=status.HTTP_201_CREATED)
-async def create_rate_plan(data: RatePlanCreate, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db)):
+async def create_rate_plan(data: RatePlanCreate, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, data.organization_id)
     await _verify_property_ownership(data.property_id, org_id, db)
     rp = RatePlan(
@@ -571,7 +571,7 @@ async def create_rate_plan(data: RatePlanCreate, current_user: User = Depends(re
     return rp
 
 @router.get("/api/v1/rate-plans/{rate_plan_id}")
-async def get_rate_plan(rate_plan_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_rate_plan(rate_plan_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(RatePlan).where(RatePlan.id == rate_plan_id, RatePlan.organization_id == org_id)
     res = await db.execute(stmt)
@@ -581,7 +581,7 @@ async def get_rate_plan(rate_plan_id: str, current_user: User = Depends(get_curr
     return rp
 
 @router.put("/api/v1/rate-plans/{rate_plan_id}")
-async def update_rate_plan(rate_plan_id: str, data: RatePlanUpdate, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db)):
+async def update_rate_plan(rate_plan_id: str, data: RatePlanUpdate, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(RatePlan).where(RatePlan.id == rate_plan_id, RatePlan.organization_id == org_id)
     res = await db.execute(stmt)
@@ -596,7 +596,7 @@ async def update_rate_plan(rate_plan_id: str, data: RatePlanUpdate, current_user
     return rp
 
 @router.delete("/api/v1/rate-plans/{rate_plan_id}")
-async def delete_rate_plan(rate_plan_id: str, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db)):
+async def delete_rate_plan(rate_plan_id: str, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(RatePlan).where(RatePlan.id == rate_plan_id, RatePlan.organization_id == org_id)
     res = await db.execute(stmt)
@@ -617,7 +617,7 @@ async def list_residents(
     cursor: Optional[str] = None,
     limit: int = 50,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(Resident).where(Resident.organization_id == org_id)
@@ -626,7 +626,7 @@ async def list_residents(
     return await paginate_query(db=db, stmt=stmt, model=Resident, limit=limit, cursor=cursor, response=response)
 
 @router.post("/api/v1/residents", status_code=status.HTTP_201_CREATED)
-async def create_resident(data: ResidentCreate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db)):
+async def create_resident(data: ResidentCreate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, data.organization_id)
     await _verify_property_ownership(data.property_id, org_id, db)
     res_obj = Resident(
@@ -650,7 +650,7 @@ async def create_resident(data: ResidentCreate, current_user: User = Depends(req
     return res_obj
 
 @router.get("/api/v1/residents/{resident_id}")
-async def get_resident(resident_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_resident(resident_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Resident).where(Resident.id == resident_id, Resident.organization_id == org_id)
     res = await db.execute(stmt)
@@ -660,7 +660,7 @@ async def get_resident(resident_id: str, current_user: User = Depends(get_curren
     return r
 
 @router.put("/api/v1/residents/{resident_id}")
-async def update_resident(resident_id: str, data: ResidentUpdate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db)):
+async def update_resident(resident_id: str, data: ResidentUpdate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Resident).where(Resident.id == resident_id, Resident.organization_id == org_id)
     res = await db.execute(stmt)
@@ -675,7 +675,7 @@ async def update_resident(resident_id: str, data: ResidentUpdate, current_user: 
     return r
 
 @router.delete("/api/v1/residents/{resident_id}")
-async def delete_resident(resident_id: str, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db)):
+async def delete_resident(resident_id: str, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Resident).where(Resident.id == resident_id, Resident.organization_id == org_id)
     res = await db.execute(stmt)
@@ -696,7 +696,7 @@ async def list_reservations(
     cursor: Optional[str] = None,
     limit: int = 50,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(Reservation).where(Reservation.organization_id == org_id)
@@ -705,7 +705,7 @@ async def list_reservations(
     return await paginate_query(db=db, stmt=stmt, model=Reservation, limit=limit, cursor=cursor, response=response)
 
 @router.post("/api/v1/reservations", status_code=status.HTTP_201_CREATED)
-async def create_reservation(data: ReservationCreate, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def create_reservation(data: ReservationCreate, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, data.organization_id)
     await _verify_property_ownership(data.property_id, org_id, db)
 
@@ -814,7 +814,7 @@ async def create_reservation(data: ReservationCreate, current_user: User = Depen
         raise
 
 @router.get("/api/v1/reservations/{reservation_id}")
-async def get_reservation(reservation_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_reservation(reservation_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Reservation).where(Reservation.id == reservation_id, Reservation.organization_id == org_id)
     res = await db.execute(stmt)
@@ -824,7 +824,7 @@ async def get_reservation(reservation_id: str, current_user: User = Depends(get_
     return r
 
 @router.put("/api/v1/reservations/{reservation_id}")
-async def update_reservation(reservation_id: str, data: ReservationUpdate, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def update_reservation(reservation_id: str, data: ReservationUpdate, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Reservation).where(Reservation.id == reservation_id, Reservation.organization_id == org_id)
     res = await db.execute(stmt)
@@ -866,7 +866,7 @@ async def update_reservation(reservation_id: str, data: ReservationUpdate, curre
     return r
 
 @router.delete("/api/v1/reservations/{reservation_id}")
-async def cancel_reservation(reservation_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def cancel_reservation(reservation_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(Reservation).where(Reservation.id == reservation_id, Reservation.organization_id == org_id)
     res = await db.execute(stmt)
@@ -889,7 +889,7 @@ async def list_support_tickets(
     cursor: Optional[str] = None,
     limit: int = 50,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(SupportTicket).where(SupportTicket.organization_id == org_id)
@@ -898,7 +898,7 @@ async def list_support_tickets(
     return await paginate_query(db=db, stmt=stmt, model=SupportTicket, limit=limit, cursor=cursor, response=response)
 
 @router.post("/api/v1/support-tickets", status_code=status.HTTP_201_CREATED)
-async def create_support_ticket(data: SupportTicketCreate, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def create_support_ticket(data: SupportTicketCreate, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, data.organization_id)
     await _verify_property_ownership(data.property_id, org_id, db)
     summary = data.issue_summary or data.description or "Support request"
@@ -920,7 +920,7 @@ async def create_support_ticket(data: SupportTicketCreate, current_user: User = 
     return ticket
 
 @router.get("/api/v1/support-tickets/{ticket_id}")
-async def get_support_ticket(ticket_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_support_ticket(ticket_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(SupportTicket).where(SupportTicket.id == ticket_id, SupportTicket.organization_id == org_id)
     res = await db.execute(stmt)
@@ -930,7 +930,7 @@ async def get_support_ticket(ticket_id: str, current_user: User = Depends(get_cu
     return t
 
 @router.put("/api/v1/support-tickets/{ticket_id}")
-async def update_support_ticket(ticket_id: str, data: SupportTicketUpdate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db)):
+async def update_support_ticket(ticket_id: str, data: SupportTicketUpdate, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(SupportTicket).where(SupportTicket.id == ticket_id, SupportTicket.organization_id == org_id)
     res = await db.execute(stmt)
@@ -945,7 +945,7 @@ async def update_support_ticket(ticket_id: str, data: SupportTicketUpdate, curre
     return t
 
 @router.delete("/api/v1/support-tickets/{ticket_id}")
-async def delete_support_ticket(ticket_id: str, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db)):
+async def delete_support_ticket(ticket_id: str, current_user: User = Depends(require_role(UserRole.ADMIN)), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, current_user.organization_id)
     stmt = select(SupportTicket).where(SupportTicket.id == ticket_id, SupportTicket.organization_id == org_id)
     res = await db.execute(stmt)

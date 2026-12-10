@@ -27,7 +27,7 @@ class CheckoutSessionRequest(BaseModel):
 async def get_subscription_status(
     organization_id: Optional[str] = None,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     sub = await metering_service.get_or_create_subscription_async(org_id, db=db)
@@ -45,7 +45,7 @@ async def upgrade_subscription_plan(
     req: PlanUpgradeRequest,
     organization_id: Optional[str] = None,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     if not current_user.email_verified:
         raise HTTPException(
@@ -68,7 +68,7 @@ async def create_customer_portal(
     req: CustomerPortalRequest,
     organization_id: Optional[str] = None,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Generates a Stripe Customer Portal link for managing subscription and payment methods."""
     if not current_user.email_verified:
@@ -94,7 +94,7 @@ async def create_stripe_checkout_session(
     req: CheckoutSessionRequest,
     organization_id: Optional[str] = None,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Creates a Stripe Checkout Session for subscription upgrade with server-derived redirect targets."""
     if not current_user.email_verified:
@@ -127,7 +127,7 @@ async def create_stripe_checkout_session(
 async def handle_stripe_webhook(
     request: Request,
     stripe_signature: Optional[str] = Header(None, alias="stripe-signature"),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Stripe Webhook Listener (checkout.session.completed, invoice.paid, etc.). Rejects unsigned payloads."""
     if not stripe_signature:
@@ -147,7 +147,7 @@ async def handle_stripe_webhook(
 async def get_usage(
     organization_id: Optional[str] = None,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     return await metering_service.get_organization_usage_summary_async(org_id, db=db)
@@ -158,7 +158,7 @@ async def get_analytics(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     from datetime import datetime
@@ -248,7 +248,7 @@ async def get_analytics(
 async def get_organization_entitlements(
     organization_id: Optional[str] = None,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Unified entitlements and seat quota status."""
     from services.billing.entitlements import entitlements_service
@@ -278,7 +278,7 @@ async def get_organization_entitlements(
 async def get_dunning_status(
     organization_id: Optional[str] = None,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Evaluates dunning lifecycle: healthy, soft degrade (grace period), or hard suspend."""
     from services.billing.entitlements import entitlements_service
@@ -303,7 +303,7 @@ class CheckQuotaRequest(BaseModel):
 async def check_quota_endpoint(
     req: CheckQuotaRequest,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, req.organization_id)
     allowed, reason, details = await metering_service.check_billing_quota(org_id, resource=req.resource, db=db)
@@ -314,7 +314,7 @@ async def check_quota_endpoint(
 @router.post("/api/v1/billing/sync-usage")
 async def sync_billing_usage(
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     synced = await metering_service.sync_redis_usage_to_postgres(db=db)
     return {"status": "synced", "events_synced": synced}

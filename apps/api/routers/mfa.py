@@ -118,7 +118,7 @@ async def setup_mfa(
 async def enable_mfa(
     req: MFAEnableRequest,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Re-authenticates user password, validates server-side pending TOTP, blocks code reuse,
     and returns 10 single-use >=80-bit Argon2-hashed recovery codes."""
@@ -223,7 +223,7 @@ async def verify_mfa_login(
     req: MFAVerifyRequest,
     request: Request,
     response: Response,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Completes login authentication with ticket locking after 5 failures, per-account rate limiting,
     TOTP code reuse blocking, and Argon2 recovery code verification."""
@@ -377,7 +377,7 @@ async def verify_mfa_login(
 async def disable_mfa(
     req: MFADisableRequest,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Disables MFA after verifying user password and current TOTP code.
     MFA is strictly MANDATORY for SUPER_ADMIN accounts and cannot be disabled."""

@@ -492,7 +492,7 @@ def create_impersonation_token(
 async def get_current_user(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> User:
     """FastAPI dependency: verifies Bearer JWT token, active status, session revocation, IP allowlist, and support impersonation."""
     # Check X-API-Key header authentication path
@@ -738,7 +738,7 @@ async def get_current_user(
 async def get_optional_current_user(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> Optional[User]:
     """Optional Auth dependency for public endpoints (guest chat / ready checks)."""
     if not credentials or not credentials.credentials:
@@ -818,7 +818,7 @@ def require_permission(permission: str):
     """Enforces fine-grained enterprise permission check."""
     async def permission_checker(
         current_user: User = Depends(get_current_user),
-        db: AsyncSession = Depends(get_db)
+        db: AsyncSession = Depends(get_db, scope="function")
     ) -> User:
         user_perms = await get_user_permissions(current_user, db)
         if "*" in user_perms or permission in user_perms:

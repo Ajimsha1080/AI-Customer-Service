@@ -26,7 +26,7 @@ class CreateSCIMTokenRequest(BaseModel):
 
 async def get_scim_org(
     authorization: Optional[str] = Header(None),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> Organization:
     """Authenticates SCIM 2.0 Bearer token, verifying Argon2 hash, expiration, and revocation."""
     if not authorization or not authorization.startswith("Bearer "):
@@ -99,7 +99,7 @@ async def get_scim_org(
 @router.get("/tokens")
 async def list_scim_tokens(
     current_user: User = Depends(require_permission("scim:manage")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Lists SCIM directory tokens for current organization."""
     stmt = select(SCIMToken).where(SCIMToken.organization_id == current_user.organization_id).order_by(SCIMToken.created_at.desc())
@@ -120,7 +120,7 @@ async def list_scim_tokens(
 async def create_scim_token(
     req: CreateSCIMTokenRequest,
     current_user: User = Depends(require_permission("scim:manage")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Generates a new SCIM 2.0 Directory Bearer Token hashed with Argon2."""
     token_id = str(uuid.uuid4())
@@ -163,7 +163,7 @@ async def create_scim_token(
 async def revoke_scim_token(
     token_id: str,
     current_user: User = Depends(require_permission("scim:manage")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Revokes a SCIM directory token."""
     stmt = select(SCIMToken).where(SCIMToken.id == token_id, SCIMToken.organization_id == current_user.organization_id)
@@ -212,7 +212,7 @@ async def list_scim_users(
     startIndex: int = 1,
     count: int = 100,
     org: Organization = Depends(get_scim_org),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """SCIM 2.0 List Users Endpoint."""
     stmt = select(User).where(User.organization_id == org.id).offset(startIndex - 1).limit(count)
@@ -235,7 +235,7 @@ async def list_scim_users(
 async def get_scim_user(
     user_id: str,
     org: Organization = Depends(get_scim_org),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """SCIM 2.0 Get Single User Endpoint."""
     stmt = select(User).where(User.id == user_id, User.organization_id == org.id)
@@ -251,7 +251,7 @@ async def get_scim_user(
 async def create_scim_user(
     payload: Dict[str, Any],
     org: Organization = Depends(get_scim_org),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """SCIM 2.0 User Provisioning Endpoint."""
     email = payload.get("userName") or (payload.get("emails", [{}])[0].get("value"))
@@ -299,7 +299,7 @@ async def update_scim_user(
     user_id: str,
     payload: Dict[str, Any],
     org: Organization = Depends(get_scim_org),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """SCIM 2.0 User Update / Deprovisioning Endpoint."""
     stmt = select(User).where(User.id == user_id, User.organization_id == org.id)
@@ -349,7 +349,7 @@ async def update_scim_user(
 async def deprovision_scim_user(
     user_id: str,
     org: Organization = Depends(get_scim_org),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """SCIM 2.0 Immediate Deprovisioning Endpoint."""
     stmt = select(User).where(User.id == user_id, User.organization_id == org.id)

@@ -70,7 +70,7 @@ def generate_synthetic_wav_audio(duration_sec=1.5, sample_rate=16000, freq=440.0
 
 async def get_tts_principal_and_org(
     request: Request,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> str:
     """Authenticates TTS caller via guest session token, Bearer access token, or API key.
     Rejects anonymous calls and does not trust arbitrary client X-Tenant-ID headers."""
@@ -126,7 +126,7 @@ async def text_to_speech_gateway(
     request: Request,
     req: TTSRequest,
     org_id: str = Depends(get_tts_principal_and_org),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     # Enforce tenant fair-use quota
     rate_ok, rem_tokens, retry_sec = await tenant_limiter.consume(org_id=org_id, cost=1)
@@ -224,7 +224,7 @@ async def text_to_speech_gateway(
 async def record_voice_session(
     request: Request,
     req: VoiceSessionIngestRequest,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     # Security Control (C8): Lookup agent and derive tenant/property server-side
     agent = await lookup_agent_public(db, req.agent_id)

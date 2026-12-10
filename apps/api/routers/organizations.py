@@ -47,7 +47,7 @@ class PurgeDataRequest(BaseModel):
 async def create_organization(
     req: CreateOrgRequest,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """0.4 Restrict create_organization to SUPER_ADMIN only."""
     if current_user.role != UserRole.SUPER_ADMIN:
@@ -67,7 +67,7 @@ async def list_organizations(
     limit: int = 50,
     offset: int = 0,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     if current_user.role == UserRole.SUPER_ADMIN:
         stmt = select(Organization)
@@ -85,7 +85,7 @@ class UpdateOrgRequest(BaseModel):
 async def get_organization(
     organization_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(Organization).where(Organization.id == org_id)
@@ -100,7 +100,7 @@ async def update_organization(
     organization_id: str,
     req: UpdateOrgRequest,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     caller_role_val = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
@@ -124,7 +124,7 @@ async def create_invitation(
     organization_id: str,
     req: InviteMemberRequest,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """0.2 Create an invitation to join the organization. Requires ADMIN or OWNER role."""
     org_id = verify_tenant_access(current_user, organization_id)
@@ -211,7 +211,7 @@ async def create_invitation(
 async def list_invitations(
     organization_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Lists pending invitations for the organization."""
     org_id = verify_tenant_access(current_user, organization_id)
@@ -232,7 +232,7 @@ async def list_invitations(
 async def list_members(
     organization_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Lists all members of the organization."""
     org_id = verify_tenant_access(current_user, organization_id)
@@ -256,7 +256,7 @@ async def update_member_role(
     user_id: str,
     req: UpdateMemberRoleRequest,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Updates a member's role with strict privilege boundary checks and audit logging."""
     org_id = verify_tenant_access(current_user, organization_id)
@@ -336,7 +336,7 @@ async def remove_member(
     organization_id: str,
     user_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Removes a member from the organization. Cannot remove the organization OWNER."""
     org_id = verify_tenant_access(current_user, organization_id)
@@ -367,7 +367,7 @@ async def remove_member(
 async def create_property(
     req: CreatePropertyRequest,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Creates a property. Enforces tenant scoping and minimum ADMIN role."""
     org_id = verify_tenant_access(current_user, req.organization_id)
@@ -414,7 +414,7 @@ async def list_properties(
     limit: int = 50,
     offset: int = 0,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(Property).where(Property.organization_id == org_id).limit(limit).offset(offset)
@@ -426,7 +426,7 @@ async def list_properties(
 async def export_tenant_data(
     organization_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """GDPR Compliance: Export all tenant data."""
     org_id = verify_tenant_access(current_user, organization_id)
@@ -464,7 +464,7 @@ async def purge_tenant_data(
     organization_id: str,
     req: PurgeDataRequest,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """0.4 GDPR Compliance: OWNER-only, password re-auth, confirmation token, soft-delete, no explicit commit inside handler."""
     org_id = verify_tenant_access(current_user, organization_id)
@@ -534,7 +534,7 @@ async def grant_support_access(
     organization_id: str,
     req: GrantSupportAccessRequest,
     current_user: User = Depends(require_permission("support:grant_access")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Enables time-boxed platform support access authorized by customer tenant admin."""
     org_id = verify_tenant_access(current_user, organization_id)
@@ -576,7 +576,7 @@ async def grant_support_access(
 async def revoke_support_access(
     organization_id: str,
     current_user: User = Depends(require_permission("support:grant_access")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Immediately terminates granted platform support access."""
     org_id = verify_tenant_access(current_user, organization_id)
@@ -607,7 +607,7 @@ async def update_security_policy(
     organization_id: str,
     req: UpdateSecurityPolicyRequest,
     current_user: User = Depends(require_permission("org:write")),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Configures organization-wide security posture (MFA enforcement, IP allowlists)."""
     org_id = verify_tenant_access(current_user, organization_id)
@@ -647,7 +647,7 @@ async def get_organization_audit_logs(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Allows customer administrators to audit all actions, including support impersonation and break-glass events."""
     org_id = verify_tenant_access(current_user, organization_id)
@@ -678,7 +678,7 @@ async def get_organization_audit_logs(
 async def verify_organization_audit_log_chain(
     organization_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Cryptographically verifies tenant audit log chain integrity and alerts on tamper."""
     from services.database.audit import verify_audit_log_chain

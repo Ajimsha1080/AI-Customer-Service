@@ -39,9 +39,9 @@ from services.database.rls_bootstrap import lookup_wa_mapping_by_phone
 from services.database.models import (
     User, KnowledgeDocument, Document, LiveUpdate, IntegrationSource, DataAccessPolicy,
     AuditLog, Agent, AgentStatus, AgentConfig, Organization, UserSession,
-    WhatsAppChannelMapping, ProcessedWebhookEvent
+    WhatsAppChannelMapping, ProcessedWebhookEvent, UserRole
 )
-from apps.api.auth import get_current_user, verify_tenant_access, _hash_token, decode_guest_session_token
+from apps.api.auth import get_current_user, verify_tenant_access, require_role, _hash_token, decode_guest_session_token
 from services.billing.metering import SaaSMeteringService
 from services.rag.vector_store import RAGVectorService
 import asyncio
@@ -108,7 +108,7 @@ class DataAccessPolicyUpdateRequest(BaseModel):
 # --- RAG & KNOWLEDGE DOCUMENTS ---
 @router.post("/api/v1/rag/documents", tags=["Knowledge Base & RAG"])
 @router.post("/api/v1/knowledge/documents", tags=["Knowledge Base & RAG"])
-async def upload_knowledge_document(req: KnowledgeDocumentRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def upload_knowledge_document(req: KnowledgeDocumentRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, req.organization_id)
     allowed, reason, details = await metering_service.check_billing_quota(org_id, resource="upload_document", db=db)
     if not allowed:
@@ -175,7 +175,7 @@ async def upload_multipart_document(
     target_region: Optional[str] = Form(None),
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     allowed, reason, details = await metering_service.check_billing_quota(org_id, resource="upload_document", db=db)
@@ -237,15 +237,52 @@ async def upload_multipart_document(
 
 @router.get("/api/v1/rag/documents", tags=["Knowledge Base & RAG"])
 @router.get("/api/v1/knowledge/documents", tags=["Knowledge Base & RAG"])
-async def list_knowledge_documents(organization_id: Optional[str] = None, property_id: Optional[str] = None, limit: int = 50, offset: int = 0, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def list_knowledge_documents(organization_id: Optional[str] = None, property_id: Optional[str] = None, limit: int = 50, offset: int = 0, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(KnowledgeDocument).where(KnowledgeDocument.organization_id == org_id)
     if property_id:
         stmt = stmt.where(KnowledgeDocument.property_id == property_id)
-    stmt = stmt.limit(limit).offset(offset)
+    stmt = stmt.order_by(KnowledgeDocument.created_at.desc()).limit(limit).offset(offset)
     res = await db.execute(stmt)
     docs = res.scalars().all()
-    return [{"id": d.id, "title": d.title, "type": d.document_type, "status": getattr(d, "status", "INDEXED"), "created_at": str(d.created_at)} for d in docs]
+
+    def _preview(text: Optional[str]) -> str:
+        flat = " ".join((text or "").split())
+        return flat if len(flat) <= 240 else flat[:240].rsplit(" ", 1)[0] + "…"
+
+    return [
+        {
+            "id": d.id,
+            "title": d.title,
+            "type": d.document_type,  # kept for existing API clients
+            "document_type": d.document_type,
+            "status": getattr(d, "status", "INDEXED"),
+            "property_id": d.property_id,
+            "preview": _preview(d.content),
+            "characters": len(d.content or ""),
+            "created_at": str(d.created_at),
+        }
+        for d in docs
+    ]
+
+
+@router.get("/api/v1/knowledge/documents/{document_id}", tags=["Knowledge Base & RAG"])
+async def get_knowledge_document(document_id: str, organization_id: Optional[str] = None, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
+    """Returns one knowledge document including its full text (tenant-scoped)."""
+    org_id = verify_tenant_access(current_user, organization_id)
+    res = await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == document_id, KnowledgeDocument.organization_id == org_id))
+    doc = res.scalar_one_or_none()
+    if not doc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Document '{document_id}' not found.")
+    return {
+        "id": doc.id,
+        "title": doc.title,
+        "document_type": doc.document_type,
+        "status": getattr(doc, "status", "INDEXED"),
+        "property_id": doc.property_id,
+        "content": doc.content or "",
+        "created_at": str(doc.created_at),
+    }
 
 @router.delete("/api/v1/knowledge/documents/{document_id}", tags=["Knowledge Base & RAG"])
 @router.delete("/api/v1/rag/documents/{document_id}", tags=["Knowledge Base & RAG"])
@@ -253,7 +290,7 @@ async def delete_knowledge_document(
     document_id: str,
     organization_id: Optional[str] = None,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Deletes a knowledge document and its associated vector chunks."""
     org_id = verify_tenant_access(current_user, organization_id)
@@ -286,7 +323,7 @@ async def update_knowledge_document(
     document_id: str,
     req: UpdateKnowledgeDocumentRequest,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Re-indexes an existing document on update (cleans old chunks, generates new chunks, embeds and re-indexes)."""
     org_id = verify_tenant_access(current_user, req.organization_id)
@@ -336,7 +373,7 @@ async def query_knowledge_base(req: RAGQueryRequest, current_user: User = Depend
 
 # --- LIVE ANNOUNCEMENTS & INTEGRATION SOURCES ---
 @router.post("/api/v1/live-updates", tags=["Live Property Announcements"])
-async def create_live_update(req: LiveUpdateRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def create_live_update(req: LiveUpdateRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, req.organization_id)
     upd_id = str(uuid.uuid4())
     upd = LiveUpdate(
@@ -377,7 +414,7 @@ async def live_updates_events_stream(
     guest_token: Optional[str] = Query(None),
     conversation_id: Optional[str] = Query(None),
     max_events: Optional[int] = Query(None),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Server-Sent Events stream for live property updates and announcements.
     
@@ -553,7 +590,7 @@ async def list_live_updates(
     limit: int = 50,
     offset: int = 0,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(LiveUpdate).where(LiveUpdate.organization_id == org_id)
@@ -567,10 +604,74 @@ async def list_live_updates(
         cursor=cursor,
         response=response
     )
-    return [{"id": u.id, "title": u.title, "content": u.content, "priority": u.priority} for u in upds]
+    return [_live_update_dict(u) for u in upds]
+
+
+def _live_update_dict(u: LiveUpdate) -> dict:
+    return {
+        "id": u.id,
+        "property_id": u.property_id,
+        "title": u.title,
+        "content": u.content,
+        "type": u.type,
+        "priority": u.priority,
+        "is_active": bool(u.is_active),
+        "created_at": u.created_at.isoformat() if u.created_at else None,
+    }
+
+
+class LiveUpdatePatch(BaseModel):
+    title: Optional[str] = None
+    content: Optional[str] = None
+    priority: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+async def _get_owned_live_update(update_id: str, current_user: User, db: AsyncSession) -> LiveUpdate:
+    upd = (await db.execute(select(LiveUpdate).where(LiveUpdate.id == update_id))).scalar_one_or_none()
+    # 404 for missing or foreign-tenant rows (no information leakage)
+    if not upd or (current_user.role != UserRole.SUPER_ADMIN and upd.organization_id != current_user.organization_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Live update '{update_id}' not found.")
+    return upd
+
+
+@router.patch("/api/v1/live-updates/{update_id}", tags=["Live Property Announcements"])
+async def update_live_update(update_id: str, req: LiveUpdatePatch, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db, scope="function")):
+    """Edits a notice, or expires/re-activates it (inactive notices are ignored by the AI agent)."""
+    upd = await _get_owned_live_update(update_id, current_user, db)
+    if req.title is not None:
+        if not req.title.strip():
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Title cannot be empty.")
+        upd.title = req.title.strip()
+    if req.content is not None:
+        if not req.content.strip():
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Content cannot be empty.")
+        upd.content = req.content.strip()
+    if req.priority is not None:
+        upd.priority = req.priority
+    if req.is_active is not None:
+        upd.is_active = req.is_active
+    await db.flush()
+    await realtime_hub.publish(
+        event_type="LIVE_UPDATE_CHANGED",
+        data={"id": upd.id, "title": upd.title, "is_active": bool(upd.is_active)},
+        organization_id=upd.organization_id,
+        property_id=upd.property_id,
+    )
+    return _live_update_dict(upd)
+
+
+@router.delete("/api/v1/live-updates/{update_id}", tags=["Live Property Announcements"])
+async def delete_live_update(update_id: str, current_user: User = Depends(require_role(UserRole.STAFF)), db: AsyncSession = Depends(get_db, scope="function")):
+    upd = await _get_owned_live_update(update_id, current_user, db)
+    org_id, prop_id = upd.organization_id, upd.property_id
+    await db.delete(upd)
+    await db.flush()
+    await realtime_hub.publish(event_type="LIVE_UPDATE_CHANGED", data={"id": update_id, "deleted": True}, organization_id=org_id, property_id=prop_id)
+    return {"id": update_id, "deleted": True}
 
 @router.post("/api/v1/live-updates/integrations", tags=["Live Property Announcements"])
-async def connect_integration_source(req: IntegrationSourceRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def connect_integration_source(req: IntegrationSourceRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, req.organization_id)
     if feature_flags.is_kill_switch_active("kill_switch_integrations") or not feature_flags.is_enabled("integrations", org_id=org_id):
         raise HTTPException(
@@ -612,7 +713,7 @@ async def list_integration_sources(
     limit: int = 50,
     offset: int = 0,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(IntegrationSource).where(IntegrationSource.organization_id == org_id)
@@ -634,13 +735,15 @@ async def list_integration_sources(
             "source_type": s.source_type,
             "source_url": s.source_url,
             "status": s.status or s.sync_status,
-            "credentials_masked": s.credentials_masked
+            "credentials_masked": s.credentials_masked,
+            "property_id": s.property_id,
+            "last_synced_at": s.last_synced_at.isoformat() if s.last_synced_at else None,
         }
         for s in srcs
     ]
 
 @router.delete("/api/v1/live-updates/integrations/{source_id}", tags=["Live Property Announcements"])
-async def delete_integration_source(source_id: str, organization_id: Optional[str] = None, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def delete_integration_source(source_id: str, organization_id: Optional[str] = None, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(IntegrationSource).where(IntegrationSource.id == source_id, IntegrationSource.organization_id == org_id)
     res = await db.execute(stmt)
@@ -655,7 +758,7 @@ async def test_integration_source(
     source_id: str,
     organization_id: Optional[str] = None,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Tests connection to external integration endpoint with decrypted credentials and latency measurement."""
     org_id = verify_tenant_access(current_user, organization_id)
@@ -713,7 +816,7 @@ async def trigger_integration_sync(
     source_id: str,
     organization_id: Optional[str] = None,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Executes real integration synchronization (REST pull with decrypted credentials).
     Updates status, last_synced_at, and error capture with retry mechanism.
@@ -800,7 +903,7 @@ async def trigger_integration_sync(
 
 # --- ERP DATA ACCESS CONTROL & AUDIT LOGS ---
 @router.get("/api/v1/live-updates/integrations/{source_id}/data-access", tags=["ERP Data Access Control"])
-async def get_integration_data_access(source_id: str, organization_id: Optional[str] = None, property_id: Optional[str] = None, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_integration_data_access(source_id: str, organization_id: Optional[str] = None, property_id: Optional[str] = None, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(DataAccessPolicy).where(
         DataAccessPolicy.organization_id == org_id,
@@ -858,7 +961,7 @@ async def get_integration_data_access(source_id: str, organization_id: Optional[
     }
 
 @router.post("/api/v1/live-updates/integrations/{source_id}/data-access", tags=["ERP Data Access Control"])
-async def update_integration_data_access(source_id: str, req: DataAccessPolicyUpdateRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def update_integration_data_access(source_id: str, req: DataAccessPolicyUpdateRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, req.organization_id)
     changes_list = []
     actor = current_user.email or current_user.full_name or str(current_user.id)
@@ -941,7 +1044,7 @@ async def update_integration_data_access(source_id: str, req: DataAccessPolicyUp
     }
 
 @router.get("/api/v1/live-updates/integrations/{source_id}/audit-logs", tags=["ERP Data Access Control"])
-async def get_integration_access_audit_logs(source_id: str, organization_id: Optional[str] = None, limit: int = 50, offset: int = 0, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_integration_access_audit_logs(source_id: str, organization_id: Optional[str] = None, limit: int = 50, offset: int = 0, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")):
     org_id = verify_tenant_access(current_user, organization_id)
     stmt = select(AuditLog).where(
         AuditLog.organization_id == org_id,
@@ -1037,7 +1140,7 @@ async def _execute_whatsapp_agent_turn(
 async def process_whatsapp_inbound_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ):
     """Processes inbound WhatsApp messages across schema variations (Meta Cloud v16+ and direct payload),
     verifies signature (fails closed), drops unmapped numbers, dedupes via Redis/Postgres, and dispatches processing.
