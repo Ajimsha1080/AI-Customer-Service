@@ -109,6 +109,9 @@ export default function AppKnowledgeBasePage() {
       if (res.ok) {
         setDocuments(prev => prev.filter(d => d.id !== id));
         showToast(`✓ Removed document "${title}".`);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showToast(`Error: ${err.detail || (err.error && err.error.message) || 'Failed to remove document'}`);
       }
     } catch {
       showToast('Error removing document');
