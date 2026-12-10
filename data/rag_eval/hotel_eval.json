@@ -1,0 +1,37 @@
+{
+  "description": "Starter retrieval evaluation set. Replace/extend with real property documents and real guest questions before relying on the scores.",
+  "documents": [
+    {"title": "Check-in and Check-out Policy", "content": "Standard check-in time is 2:00 PM and check-out time is 11:00 AM. Early check-in from 10:00 AM is available on request subject to availability for a fee of 30 USD. Late check-out until 2:00 PM costs 40 USD. Guests must present a government-issued photo ID and a credit card at the front desk."},
+    {"title": "Swimming Pool", "content": "The rooftop infinity pool is open daily from 7:00 AM to 9:00 PM. Towels are provided at the pool deck. Children under 12 must be accompanied by an adult. Lifeguards are on duty from 9:00 AM to 6:00 PM. Glass bottles are not permitted on the pool deck."},
+    {"title": "Spa and Wellness", "content": "The Lotus Spa offers Ayurvedic massages, facials and steam rooms. Opening hours are 9:00 AM to 10:00 PM. Advance booking of at least 4 hours is recommended. A 60-minute signature massage costs 85 USD. The fitness centre is open 24 hours with a room key card."},
+    {"title": "Breakfast and Restaurants", "content": "Breakfast is served at the Saffron restaurant from 6:30 AM to 10:30 AM and is included for rooms booked with the bed-and-breakfast rate. The Saffron restaurant serves North Indian and continental cuisine for dinner from 7:00 PM to 11:00 PM. Vegan and gluten-free options are available on request. Room service operates 24 hours."},
+    {"title": "Airport Transfer", "content": "Airport pickup and drop-off is available by private sedan for 25 USD each way or by SUV for 40 USD. Please share your flight number at least 24 hours before arrival. The airport is approximately 35 minutes away by road. Complimentary shuttle to the city centre runs every hour from 8:00 AM to 8:00 PM."},
+    {"title": "Cancellation Policy", "content": "Reservations can be cancelled free of charge up to 48 hours before the arrival date. Cancellations within 48 hours are charged one night's room rate. No-shows are charged the full stay. Non-refundable rates cannot be cancelled or modified. Refunds are processed to the original payment method within 7 business days."},
+    {"title": "Pets Policy", "content": "Small dogs and cats under 10 kg are welcome in designated pet-friendly rooms for a cleaning fee of 20 USD per night. Pets are not allowed in the restaurant, spa or pool areas. Service animals are always welcome at no additional charge."},
+    {"title": "Wi-Fi and Business Centre", "content": "Complimentary high-speed Wi-Fi is available throughout the hotel. The network name is AzurePalm-Guest and the password is printed on your key card sleeve. The business centre on the first floor has printers and meeting rooms that can be reserved at reception."},
+    {"title": "Parking", "content": "Valet parking costs 15 USD per day and self-parking in the basement garage costs 10 USD per day. Electric vehicle charging stations are available on level B1. Parking is free for guests with a disability permit."},
+    {"title": "Laundry Service", "content": "Same-day laundry and dry cleaning are available if items are handed in before 10:00 AM. Express service within 4 hours costs an extra 50 percent. Self-service washing machines are located on the third floor."}
+  ],
+  "cases": [
+    {"question": "What time is check-in?", "expected_title": "Check-in and Check-out Policy"},
+    {"question": "Can I check out late?", "expected_title": "Check-in and Check-out Policy"},
+    {"question": "When does the pool open?", "expected_title": "Swimming Pool"},
+    {"question": "Is there a lifeguard at the pool?", "expected_title": "Swimming Pool"},
+    {"question": "How much is a massage at the spa?", "expected_title": "Spa and Wellness"},
+    {"question": "Is the gym open at night?", "expected_title": "Spa and Wellness"},
+    {"question": "What are the breakfast hours?", "expected_title": "Breakfast and Restaurants"},
+    {"question": "Do you have vegan food?", "expected_title": "Breakfast and Restaurants"},
+    {"question": "How do I get from the airport to the hotel?", "expected_title": "Airport Transfer"},
+    {"question": "How much does airport pickup cost?", "expected_title": "Airport Transfer"},
+    {"question": "Can I cancel my reservation for free?", "expected_title": "Cancellation Policy"},
+    {"question": "When will I get my refund?", "expected_title": "Cancellation Policy"},
+    {"question": "Can I bring my dog?", "expected_title": "Pets Policy"},
+    {"question": "What is the wifi password?", "expected_title": "Wi-Fi and Business Centre"},
+    {"question": "Do you have a meeting room?", "expected_title": "Wi-Fi and Business Centre"},
+    {"question": "How much is valet parking?", "expected_title": "Parking"},
+    {"question": "Can I charge my electric car?", "expected_title": "Parking"},
+    {"question": "Do you offer dry cleaning?", "expected_title": "Laundry Service"},
+    {"question": "Where are the washing machines?", "expected_title": "Laundry Service"},
+    {"question": "Is room service available at midnight?", "expected_title": "Breakfast and Restaurants"}
+  ]
+}

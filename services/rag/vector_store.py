@@ -3,10 +3,11 @@ import uuid
 import math
 import re
 import logging
+import unicodedata
 from collections import Counter
 from abc import ABC, abstractmethod
 from typing import List, Dict, Any, Optional, Tuple
-from sqlalchemy import select, delete, or_
+from sqlalchemy import select, delete, or_, func, literal_column
 from sqlalchemy.ext.asyncio import AsyncSession
 from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import Document, DocumentChunk
@@ -42,13 +43,65 @@ def chunk_words(text: str, chunk_size: int = DEFAULT_CHUNK_SIZE, overlap: int = 
     return chunks
 
 
+# "english" stems English words (refunds -> refund) and drops English stopwords;
+# words in other scripts (Hindi, Arabic, ...) pass through unchanged.
+FTS_CONFIG = "english"
+# A SQL constant (not a bind parameter) so the planner matches the GIN expression index.
+_FTS_REGCONFIG = literal_column(f"'{FTS_CONFIG}'::regconfig")
+_FTS_MAX_TERMS = 32
+
+
+def _fts_tokens(text: str) -> List[str]:
+    """Split into word tokens keeping letters, combining marks and digits together,
+    so Indic words (e.g. Devanagari vowel signs) are not broken apart."""
+    tokens, cur = [], []
+    for ch in text:
+        if unicodedata.category(ch)[0] in ("L", "M", "N"):
+            cur.append(ch)
+        elif cur:
+            tokens.append("".join(cur))
+            cur = []
+    if cur:
+        tokens.append("".join(cur))
+    return tokens
+
+
+def _light_stem(token: str) -> str:
+    """Minimal English plural folding for the in-memory BM25 fallback (mirrors the
+    effect of Postgres' english stemmer on the most common case)."""
+    if token.isascii() and len(token) > 3:
+        if token.endswith("ies") and len(token) > 4:
+            return token[:-3] + "y"
+        if token.endswith("es") and token[-3:-2] in ("s", "x", "z") or token.endswith(("ches", "shes")):
+            return token[:-2]
+        if token.endswith("s") and not token.endswith(("ss", "us", "is")):
+            return token[:-1]
+    return token
+
+
+def build_fts_or_query(query: str) -> str:
+    """Turn a natural-language question into an OR'ed tsquery string.
+
+    plainto_tsquery ANDs every word, which misses most chunks for conversational
+    questions; ranking (ts_rank_cd) already favours chunks matching more terms.
+    Tokens are reduced to word characters, so the output is always valid tsquery syntax."""
+    seen: List[str] = []
+    for tok in _fts_tokens((query or "").lower()):
+        if len(tok) < 2 or tok in seen:
+            continue
+        seen.append(tok)
+        if len(seen) >= _FTS_MAX_TERMS:
+            break
+    return " | ".join(seen)
+
+
 def compute_bm25_scores(query: str, corpus: List[Dict[str, Any]], k1: float = 1.5, b: float = 0.75) -> List[Dict[str, Any]]:
     """Computes BM25 ranking scores over a corpus of document chunks."""
     if not corpus or not query:
         return []
 
     def tokenize(text: str) -> List[str]:
-        return re.findall(r'\b\w+\b', text.lower())
+        return [_light_stem(t) for t in _fts_tokens(text.lower())]
 
     query_tokens = tokenize(query)
     if not query_tokens:
@@ -419,6 +472,35 @@ class RAGVectorService(PostgresPgVectorStore):
             return []
         session, is_local = await self._get_session(organization_id)
         try:
+            if _is_postgres_session(session):
+                ts_query_text = build_fts_or_query(query)
+                if not ts_query_text:
+                    return []
+                try:
+                    # Indexed full-text search over every chunk (GIN index, migration l8b9c0d1e2f3);
+                    # no candidate cap, so large tenants keep full keyword recall.
+                    tsv = func.to_tsvector(_FTS_REGCONFIG, DocumentChunk.content)
+                    tsq = func.to_tsquery(_FTS_REGCONFIG, ts_query_text)
+                    rank = func.ts_rank_cd(tsv, tsq).label("rank")
+                    stmt_fts = select(DocumentChunk, rank).join(Document, DocumentChunk.document_id == Document.id).where(tsv.op("@@")(tsq))
+                    stmt_fts = self._scope_filters(stmt_fts, organization_id, property_id, agent_id)
+                    stmt_fts = stmt_fts.order_by(rank.desc()).limit(top_k)
+                    async with session.begin_nested():
+                        rows = (await session.execute(stmt_fts)).all()
+                    return [
+                        {
+                            "id": c.id,
+                            "content": c.content,
+                            "metadata": c.metadata_json or {},
+                            "document_id": c.document_id,
+                            "bm25_score": round(float(r), 4),
+                            "score": round(float(r), 4),
+                        }
+                        for c, r in rows
+                    ]
+                except Exception as e:
+                    logger.warning("[RAG] Postgres full-text search failed (%s); using in-memory BM25.", e)
+
             stmt = select(DocumentChunk).join(Document, DocumentChunk.document_id == Document.id)
             stmt = self._scope_filters(stmt, organization_id, property_id, agent_id)
             stmt = stmt.order_by(DocumentChunk.created_at.desc()).limit(BM25_MAX_CANDIDATE_CHUNKS)

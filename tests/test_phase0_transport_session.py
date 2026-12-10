@@ -102,9 +102,9 @@ def test_integration_credentials_encrypted_at_rest_and_never_returned(client, or
 
 def test_metrics_and_db_health_require_super_admin(client, viewer_headers, superadmin_headers):
     """0.7 Transport: /metrics and /db-health must require SUPER_ADMIN privileges."""
-    # Anonymous -> 401 or 403 (external IP for /metrics)
-    assert client.get("/metrics", headers={"X-Forwarded-For": "93.184.216.34"}).status_code in (401, 403)
-    assert client.get("/api/v1/platform/db-health").status_code in (401, 403)
+    # Anonymous: external IP is refused before auth on /metrics (403); db-health needs a token (401)
+    assert client.get("/metrics", headers={"X-Forwarded-For": "93.184.216.34"}).status_code == 403
+    assert client.get("/api/v1/platform/db-health").status_code == 401
 
     # Viewer -> 403
     assert client.get("/metrics", headers={**viewer_headers, "X-Forwarded-For": "93.184.216.34"}).status_code == 403
@@ -129,21 +129,21 @@ def test_ready_health_probe_reports_accurate_status(client):
 def test_whatsapp_webhook_signature_verification(client):
     """0.7 Transport: WhatsApp webhook must reject forged or missing signatures."""
     payload = b'{"object": "whatsapp_business_account"}'
-    # Missing signature -> 403
+    # Missing signature -> 401
     res_missing = client.post(
         "/api/v1/integrations/whatsapp/webhook",
         content=payload,
         headers={"Content-Type": "application/json"}
     )
-    assert res_missing.status_code in (401, 403)
+    assert res_missing.status_code == 401
 
-    # Forged signature -> 403
+    # Forged signature -> 401
     res_forged = client.post(
         "/api/v1/integrations/whatsapp/webhook",
         content=payload,
         headers={"Content-Type": "application/json", "x-hub-signature-256": "sha256=invalid_fake_signature"}
     )
-    assert res_forged.status_code in (401, 403)
+    assert res_forged.status_code == 401
 
 def test_login_lockout_after_repeated_failures(client):
     """0.7 Transport: Repeated invalid logins must trigger account lockout (429)."""

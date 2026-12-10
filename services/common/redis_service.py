@@ -126,6 +126,14 @@ def get_redis_client_sync():
             _redis_client_sync = fakeredis.FakeRedis(server=_get_fake_server(), decode_responses=True)
             return _redis_client_sync
 
+def inventory_lock_key(property_id: str) -> str:
+    """One inventory lock per property, shared by every booking path (API and AI tools).
+
+    Keying on room type or room id let two paths that resolve to the same room
+    (e.g. "Deluxe" vs "Deluxe Suite", or a room id vs a room-type pool) race."""
+    return f"hac:lock:inventory:{property_id}"
+
+
 @asynccontextmanager
 async def acquire_distributed_lock(lock_key: str, ttl_seconds: int = 10, acquire_timeout: float = 2.0):
     """

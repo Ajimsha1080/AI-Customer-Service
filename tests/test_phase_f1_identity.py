@@ -390,7 +390,7 @@ async def test_scim2_provisioning_and_immediate_deprovisioning(db_session):
     blocked_check = client.get("/api/v1/auth/me", headers=user_headers)
     assert blocked_check.status_code == 401
     detail_lower = blocked_check.json()["detail"].lower()
-    assert "deactivated" in detail_lower or "revoked" in detail_lower
+    assert "token has been revoked" in detail_lower
 
 @pytest.mark.asyncio
 async def test_granular_rbac_custom_roles_and_policy_enforcement(db_session):

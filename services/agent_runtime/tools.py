@@ -10,7 +10,7 @@ from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import (
     Property, Room, Facility, LiveUpdate, Reservation, Restaurant, Activity, Conversation, DataAccessPolicy, SupportTicket, Resident, RatePlan
 )
-from services.common.redis_service import acquire_distributed_lock
+from services.common.redis_service import acquire_distributed_lock, inventory_lock_key
 from services.security.email_service import EmailDeliveryService
 
 logger = logging.getLogger("hospitality_agent_cloud.agent_runtime.tools")
@@ -798,7 +798,7 @@ class HospitalityToolRegistry:
             return {"success": False, "error": "Invalid date format. Use YYYY-MM-DD"}
 
         num_nights = (d_out - d_in).days
-        lock_key = f"hac:lock:inventory:{property_id}:{room_type}"
+        lock_key = inventory_lock_key(property_id)
 
         try:
             async with acquire_distributed_lock(lock_key, ttl_seconds=10, acquire_timeout=2.0):

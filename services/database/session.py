@@ -2,9 +2,9 @@ import sys
 import time
 import contextlib
 from typing import AsyncGenerator, AsyncIterator, Optional
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, Session
 from sqlalchemy.pool import NullPool
 from apps.api.config import settings
 
@@ -47,7 +47,6 @@ elif "sqlite" in write_db_url:
 engine = create_async_engine(write_db_url, **engine_kwargs)
 
 if "sqlite" in write_db_url:
-    from sqlalchemy import event
     @event.listens_for(engine.sync_engine, "connect")
     def set_sqlite_pragma(dbapi_connection, connection_record):
         cursor = dbapi_connection.cursor()
@@ -96,12 +95,19 @@ AsyncReadSessionLocal = async_sessionmaker(
     autoflush=False
 )
 
-async def set_tenant_context(session: AsyncSession, tenant_id: str) -> None:
-    """Enterprise Multi-Tenant Row-Level Security (RLS) Transaction Scope."""
-    bind = getattr(session, "bind", None)
-    url_str = str(bind.url) if bind and hasattr(bind, "url") else settings.DATABASE_URL
-    if "postgresql" in url_str:
-        await session.execute(text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"), {"tenant_id": tenant_id})
+_TENANT_INFO_KEY = "app.current_tenant_id"
+_SET_TENANT_SQL = text("SELECT set_config('app.current_tenant_id', :tenant_id, true)")
+
+
+@event.listens_for(Session, "after_begin")
+def _reapply_tenant_on_begin(session, transaction, connection) -> None:
+    """``set_config(..., true)`` is transaction-local, so a commit drops the RLS tenant.
+    Re-apply the session's tenant at the start of every new transaction so code that
+    commits and keeps working on the same session stays inside its tenant."""
+    tenant_id = session.info.get(_TENANT_INFO_KEY)
+    if tenant_id is not None and connection.dialect.name == "postgresql":
+        connection.execute(_SET_TENANT_SQL, {"tenant_id": tenant_id})
+
 
 def _is_postgres(session: AsyncSession) -> bool:
     bind = getattr(session, "bind", None)
@@ -109,27 +115,34 @@ def _is_postgres(session: AsyncSession) -> bool:
     return "postgresql" in url_str
 
 
+async def set_tenant_context(session: AsyncSession, tenant_id: str) -> None:
+    """Enterprise Multi-Tenant Row-Level Security (RLS) scope for this session.
+
+    The tenant is remembered on the session and re-applied after every commit."""
+    session.info[_TENANT_INFO_KEY] = tenant_id or ""
+    if _is_postgres(session):
+        await session.execute(_SET_TENANT_SQL, {"tenant_id": tenant_id or ""})
+
+
 @contextlib.asynccontextmanager
 async def tenant_scope(session: AsyncSession, tenant_id: str) -> AsyncIterator[AsyncSession]:
     """Temporarily switch the RLS tenant on a session borrowed from a caller.
 
     Services that receive a caller's session must not leave it pointing at a
-    different tenant; the previous ``app.current_tenant_id`` is restored on exit.
-    """
-    if not _is_postgres(session):
-        yield session
-        return
-    prev = (await session.execute(text("SELECT current_setting('app.current_tenant_id', true)"))).scalar()
+    different tenant; the caller's tenant is restored on exit."""
+    had_prev = _TENANT_INFO_KEY in session.info
+    prev = session.info.get(_TENANT_INFO_KEY)
     await set_tenant_context(session, tenant_id)
     try:
         yield session
     finally:
-        if session.is_active and (prev or "") != tenant_id:
+        if had_prev:
+            session.info[_TENANT_INFO_KEY] = prev
+        else:
+            session.info.pop(_TENANT_INFO_KEY, None)
+        if _is_postgres(session) and session.is_active and session.in_transaction() and (prev or "") != (tenant_id or ""):
             try:
-                await session.execute(
-                    text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
-                    {"tenant_id": prev or ""},
-                )
+                await session.execute(_SET_TENANT_SQL, {"tenant_id": prev or ""})
             except Exception:
                 pass
 

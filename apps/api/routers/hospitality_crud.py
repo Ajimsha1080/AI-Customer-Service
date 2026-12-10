@@ -14,7 +14,7 @@ from services.database.models import (
 from apps.api.auth import get_current_user, verify_tenant_access, require_role
 from services.realtime.broadcaster import realtime_hub
 from services.database.pagination import paginate_query
-from services.common.redis_service import acquire_distributed_lock
+from services.common.redis_service import acquire_distributed_lock, inventory_lock_key
 from services.security.email_service import EmailDeliveryService
 
 router = APIRouter(tags=["Hospitality Data Plane"])
@@ -725,7 +725,7 @@ async def create_reservation(data: ReservationCreate, current_user: User = Depen
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="guest_count must be at least 1")
 
     # Distributed lock to prevent race conditions & double-booking
-    lock_key = f"hac:lock:inventory:{data.property_id}:{data.room_id or 'pool'}"
+    lock_key = inventory_lock_key(data.property_id)
     try:
         async with acquire_distributed_lock(lock_key, ttl_seconds=10, acquire_timeout=2.0):
             # Room Allocation

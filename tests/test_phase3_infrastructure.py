@@ -49,9 +49,9 @@ async def test_metrics_and_db_health_protected(superadmin_token, viewer_token):
     """3.2 Protection: /metrics and /db-health require SUPER_ADMIN authorization."""
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # Public call -> 401 or 403 (external IP for /metrics)
+        # Public call from an external IP is refused before auth
         res_pub_metrics = await client.get("/metrics", headers={"X-Forwarded-For": "93.184.216.34"})
-        assert res_pub_metrics.status_code in (401, 403)
+        assert res_pub_metrics.status_code == 403
 
         res_pub_db = await client.get("/db-health")
         assert res_pub_db.status_code == 401

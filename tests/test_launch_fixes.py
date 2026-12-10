@@ -74,3 +74,78 @@ async def test_audit_log_without_org_goes_to_platform_chain_and_keeps_session_us
             stored_hash=row.hash, prev_hash=row.prev_hash, org_id=row.organization_id, user_id=row.user_id,
             action=row.action, target_type=row.target_type, target_id=row.target_id, details=row.details_json or {},
         )
+
+
+# ---------------- tenant context survives commits ----------------
+
+class _FakeConn:
+    def __init__(self, dialect_name):
+        self.dialect = type("D", (), {"name": dialect_name})()
+        self.calls = []
+
+    def execute(self, stmt, params=None):
+        self.calls.append((str(stmt), params))
+
+
+def test_tenant_is_reapplied_at_start_of_every_transaction():
+    from services.database.session import _reapply_tenant_on_begin
+
+    session = type("S", (), {"info": {"app.current_tenant_id": "org_a"}})()
+    pg = _FakeConn("postgresql")
+    _reapply_tenant_on_begin(session, None, pg)
+    assert pg.calls and "set_config('app.current_tenant_id'" in pg.calls[0][0]
+    assert pg.calls[0][1] == {"tenant_id": "org_a"}
+
+    lite = _FakeConn("sqlite")
+    _reapply_tenant_on_begin(session, None, lite)
+    assert lite.calls == []
+
+    no_tenant = _FakeConn("postgresql")
+    _reapply_tenant_on_begin(type("S", (), {"info": {}})(), None, no_tenant)
+    assert no_tenant.calls == []
+
+
+@pytest.mark.asyncio
+async def test_tenant_scope_restores_callers_tenant():
+    from services.database.session import set_tenant_context, tenant_scope
+
+    async with AsyncSessionLocal() as session:
+        await set_tenant_context(session, "org_caller")
+        async with tenant_scope(session, "org_other"):
+            assert session.info["app.current_tenant_id"] == "org_other"
+        assert session.info["app.current_tenant_id"] == "org_caller"
+
+    async with AsyncSessionLocal() as session:
+        async with tenant_scope(session, "org_other"):
+            pass
+        assert "app.current_tenant_id" not in session.info
+
+
+# ---------------- keyword search ----------------
+
+def test_fts_query_is_safe_and_keeps_indic_words():
+    from services.rag.vector_store import build_fts_or_query
+
+    q = build_fts_or_query("What's the pool time? & | ! ( ) :* ' \\ पूल कब")
+    for bad in ("&", "!", "(", ")", ":", "*", "'", "\\"):
+        assert bad not in q
+    assert "pool" in q.split(" | ")
+    assert "पूल" in q.split(" | ")  # Devanagari word kept whole
+    assert build_fts_or_query("!!! ??") == ""
+
+
+@pytest.mark.asyncio
+async def test_retrieval_eval_set_meets_quality_bar():
+    from services.rag.embeddings import LocalHashedEmbeddingProvider
+    from services.rag.evaluation import evaluate_retrieval, ingest_dataset, load_dataset
+    from services.rag.vector_store import RAGVectorService
+
+    suffix = uuid.uuid4().hex[:6]
+    org_id, prop_id = f"org_eval_{suffix}", f"prop_eval_{suffix}"
+    await _seed(org_id, prop_id, [])
+    service = RAGVectorService(embedder=LocalHashedEmbeddingProvider())
+    dataset = load_dataset()
+    await ingest_dataset(service, dataset, org_id, prop_id)
+    report = await evaluate_retrieval(service, dataset, org_id, prop_id, k=3)
+    assert report.hit_rate >= 0.85, report.misses
+    assert report.mrr >= 0.7, report.summary()

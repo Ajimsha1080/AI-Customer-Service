@@ -9,7 +9,7 @@ from apps.api.main import app
 from services.database.session import AsyncSessionLocal, set_tenant_context
 from services.database.models import User, Organization, Property, Room, Reservation, UserRole, UserSession
 from services.agent_runtime.tools import HospitalityToolRegistry
-from services.common.redis_service import get_redis_client, acquire_distributed_lock
+from services.common.redis_service import get_redis_client, acquire_distributed_lock, inventory_lock_key
 from apps.api.auth import create_access_token
 
 async def setup_f4_data():
@@ -168,7 +168,7 @@ async def test_f4_booking_redis_distributed_locking():
     check_out = (date.today() + timedelta(days=35)).isoformat()
 
     # Pre-acquire the distributed lock to simulate a concurrent booking in flight
-    lock_key = f"hac:lock:inventory:{data['prop_id']}:{data['room_id']}"
+    lock_key = inventory_lock_key(data["prop_id"])
     
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:

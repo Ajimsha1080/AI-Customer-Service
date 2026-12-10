@@ -15,7 +15,8 @@ def test_enterprise_security_headers_and_csp():
 
     # 1. HSTS with preload
     assert "Strict-Transport-Security" in headers
-    assert "max-age=" in headers["Strict-Transport-Security"]
+    # HSTS preload requires max-age >= 1 year
+    assert "max-age=31536000" in headers["Strict-Transport-Security"]
     assert "includeSubDomains" in headers["Strict-Transport-Security"]
     assert "preload" in headers["Strict-Transport-Security"]
 
