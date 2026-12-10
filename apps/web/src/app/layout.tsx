@@ -1,20 +1,33 @@
 import React from 'react';
+import type { Metadata, Viewport } from 'next';
+import { Inter } from 'next/font/google';
 import './globals.css';
 
-export const metadata = {
-  title: 'Hospitality Agent Cloud | Enterprise Agent-as-a-Service',
-  description: 'Enterprise AI Agent Platform for Resorts, Hotels, Hostels & Hospitality Groups',
+const inter = Inter({
+  subsets: ['latin'],
+  display: 'swap',
+  variable: '--font-sans',
+});
+
+export const metadata: Metadata = {
+  title: {
+    default: 'Hospitality Agent Cloud — AI concierge for hotels and resorts',
+    template: '%s · Hospitality Agent Cloud',
+  },
+  description:
+    'Deploy AI concierge, booking and support agents for hotels, resorts and hostels. Grounded answers from your own documents, live bookings, and multilingual chat and voice.',
+};
+
+export const viewport: Viewport = {
+  themeColor: '#fafafa',
+  width: 'device-width',
+  initialScale: 1,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <head>
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/inter-ui@3.19.3/inter.css" />
-      </head>
-      <body className="bg-slate-950 text-slate-100 font-sans antialiased min-h-screen">
-        {children}
-      </body>
+    <html lang="en" className={inter.variable}>
+      <body className="min-h-screen bg-zinc-50 font-sans text-zinc-900 antialiased">{children}</body>
     </html>
   );
 }

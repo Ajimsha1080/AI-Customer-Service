@@ -150,8 +150,8 @@ export default function AppPropertiesPage() {
     <div className="max-w-6xl mx-auto space-y-8 font-sans">
       <div className="flex items-center justify-between border-b border-zinc-200 pb-6">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">Hospitality Inventory & Properties</h1>
-          <p className="text-xs text-zinc-500 mt-1">Manage rooms, facilities, dining, activities, and rate plans across your properties.</p>
+          <h1 className="yc-page-title">Properties & rooms</h1>
+          <p className="yc-page-subtitle">Manage rooms, facilities, dining, activities, and rate plans across your properties.</p>
         </div>
 
         <button

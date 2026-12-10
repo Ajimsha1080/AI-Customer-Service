@@ -32,8 +32,8 @@ export default function AppAnalyticsPage() {
     <div className="max-w-6xl mx-auto space-y-8 font-sans">
       <div className="flex items-center justify-between border-b border-zinc-200 pb-6">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">Operational Analytics & Outcomes</h1>
-          <p className="text-xs text-zinc-500 mt-1">Real-time automation support volume, guest resolution rates, and metered cost telemetry.</p>
+          <h1 className="yc-page-title">Analytics</h1>
+          <p className="yc-page-subtitle">How many guests your AI helped, how often it resolved things on its own, and what it cost.</p>
         </div>
 
         <div className="flex gap-2 text-xs font-mono">
@@ -57,25 +57,25 @@ export default function AppAnalyticsPage() {
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="yc-card p-5">
               <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider block mb-2 font-mono">Total Conversations</span>
-              <div className="text-2xl font-bold text-zinc-900 font-mono">{analytics.total_conversations || 0}</div>
+              <div className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">{analytics.total_conversations || 0}</div>
               <p className="text-xs text-zinc-500 mt-1 font-medium">Recorded in session database</p>
             </div>
 
             <div className="yc-card p-5">
               <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider block mb-2 font-mono">AI Resolution Rate</span>
-              <div className="text-2xl font-bold text-zinc-900 font-mono">{analytics.ai_resolution_rate || '0.0%'}</div>
+              <div className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">{analytics.ai_resolution_rate || '0.0%'}</div>
               <p className="text-xs text-zinc-500 mt-1">{analytics.human_escalation_rate || '0.0%'} Human Escalations</p>
             </div>
 
             <div className="yc-card p-5">
               <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider block mb-2 font-mono">Avg Response Latency</span>
-              <div className="text-2xl font-bold text-zinc-900 font-mono">{analytics.average_response_time_ms || 0} ms</div>
+              <div className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">{analytics.average_response_time_ms || 0} ms</div>
               <p className="text-xs text-zinc-500 mt-1">End-to-end turn latency</p>
             </div>
 
             <div className="yc-card p-5">
               <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider block mb-2 font-mono">Estimated Inference Cost</span>
-              <div className="text-2xl font-bold text-zinc-900 font-mono">${(analytics.total_cost_usd || 0).toFixed(4)}</div>
+              <div className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">${(analytics.total_cost_usd || 0).toFixed(4)}</div>
               <p className="text-xs text-zinc-500 mt-1">{analytics.total_usage_events || 0} usage events recorded</p>
             </div>
           </div>

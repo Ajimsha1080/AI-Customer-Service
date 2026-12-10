@@ -102,8 +102,8 @@ export default function HostelRequestsPage() {
     <div className="max-w-6xl mx-auto space-y-8 font-sans">
       <div className="flex items-center justify-between border-b border-zinc-200 pb-6">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">Maintenance & Service Requests</h1>
-          <p className="text-xs text-zinc-500 mt-1">Track and manage resident maintenance requests, complaints, and staff assignments.</p>
+          <h1 className="yc-page-title">Support tickets</h1>
+          <p className="yc-page-subtitle">Guest requests, complaints and handoffs from your AI concierge — assign and resolve them here.</p>
         </div>
 
         <div className="flex items-center gap-3">

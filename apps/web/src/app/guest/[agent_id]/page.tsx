@@ -1,12 +1,11 @@
 'use client';
 import React, { useState, useRef, useEffect } from 'react';
-import Link from 'next/link';
-import { Volume2, Mic, MicOff, Globe, Sparkles, Send, Bot, CheckCircle2, User, PhoneCall, Radio, MessageSquare, AlertCircle } from 'lucide-react';
+import { Mic, Send, Radio, MessageSquare } from 'lucide-react';
 import { API_BASE } from '@/lib/api';
 import { VoiceOrb } from '../../../components/ui/voice-orb';
 
 const WELCOME_GREETINGS: Record<string, string> = {
-  English: 'Welcome! I am your Digital Concierge Assistant. Ask me anything about amenities, dining, timings, or requests.',
+  English: 'Hi! I’m your digital concierge. Ask me anything about your stay — dining, amenities, timings, bookings or requests.',
   Malayalam: 'സ്വാഗതം! ഞാൻ നിങ്ങളുടെ ഡിജിറ്റൽ കൺസിയർജ് അസിസ്റ്റന്റ് ആണ്.',
   Hindi: 'स्वागत है! मैं आपका डिजिटल कंसीयर्ज सहायक हूँ।',
   Tamil: 'நல்வரவு! நான் உங்கள் டிஜிட்டல் உதவியாளர்.',
@@ -14,17 +13,8 @@ const WELCOME_GREETINGS: Record<string, string> = {
   Kannada: 'ಸುಸ್ವಾಗತ! ನಾನು ನಿಮ್ಮ ಡಿಜಿಟಲ್ ಸಹಾಯಕ.'
 };
 
-const FALLBACK_RESPONSES: Record<string, string> = {
-  English: 'Thank you for asking! Operations and guest dining are fully running today.',
-  Malayalam: 'ചോദിച്ചതിന് നന്ദി! സേവനങ്ങൾ ഇന്ന് തടസ്സമില്ലാതെ പ്രവർത്തിക്കുന്നു.',
-  Hindi: 'पूछने के लिए धन्यवाद! सेवाएँ आज सामान्य रूप से चालू हैं।',
-  Tamil: 'கேட்டதற்கு நன்றி! சேவைகள் இயங்குகின்றன.',
-  Telugu: 'అడిగినందుకు ధన్యవాదాలు! సేవలు అందుబాటులో ఉన్నాయి.',
-  Kannada: 'ಕೇಳಿದ್ದಕ್ಕಾಗಿ ಧನ್ಯವಾದಗಳು! ಸೇವೆಗಳು ಇಂದು ಸರಿಯಾಗಿ ಕಾರ್ಯನಿರ್ವಹಿಸುತ್ತಿವೆ.'
-};
-
 const THINKING_TEXTS: Record<string, string> = {
-  English: 'Hostel AI is thinking...',
+  English: 'Concierge is typing…',
   Malayalam: 'ഹോസ്റ്റൽ AI ചിന്തിക്കുന്നു...',
   Hindi: 'हॉस्टल AI सोच रहा है...',
   Tamil: 'ஹாஸ்டல் AI யோசிக்கிறது...',
@@ -34,10 +24,10 @@ const THINKING_TEXTS: Record<string, string> = {
 
 const VOICE_STATUS_TEXTS: Record<string, { idle: string; listening: string; thinking: string; speaking: string }> = {
   English: {
-    idle: 'Tap Orb & Speak to Hostel Assistant',
-    listening: 'Listening to your voice...',
-    thinking: 'Hostel AI processing...',
-    speaking: 'Speaking response...'
+    idle: 'Tap the microphone and start speaking',
+    listening: 'Listening…',
+    thinking: 'Thinking…',
+    speaking: 'Speaking…'
   },
   Malayalam: {
     idle: 'ഓർബ് ടാപ്പ് ചെയ്ത് ഹോസ്റ്റൽ AI-യോട് സംസാരിക്കുക',
@@ -71,73 +61,30 @@ const VOICE_STATUS_TEXTS: Record<string, { idle: string; listening: string; thin
   }
 };
 
-const ACTION_CHIPS: Record<string, { dinner: string; timing: string; rules: string; laundry: string; fan: string; status: string; notices: string }> = {
-  English: {
-    dinner: "🍽️ What's for dinner today?",
-    timing: '⏰ What time is dinner?',
-    rules: '📜 Visitor Rules',
-    laundry: '🧺 Where is the laundry?',
-    fan: "🔧 My fan isn't working.",
-    status: '🔍 Complaint Status',
-    notices: "📢 Today's Notices"
-  },
-  Malayalam: {
-    dinner: '🍽️ ഇന്നത്തെ അത്താഴം എന്താണ്?',
-    timing: '⏰ അത്താഴ സമയം എപ്പോഴാണ്?',
-    rules: '📜 സന്ദർശക നിയമങ്ങൾ',
-    laundry: '🧺 ലോൺട്രി എവിടെയാണ്?',
-    fan: '🔧 ഫാൻ പ്രവർത്തിക്കുന്നില്ല',
-    status: '🔍 പരാതിയുടെ അവസ്ഥ',
-    notices: '📢 ഇന്നത്തെ നോട്ടീസുകൾ'
-  },
-  Hindi: {
-    dinner: '🍽️ आज रात के खाने में क्या है?',
-    timing: '⏰ डिनर का समय क्या है?',
-    rules: '📜 विजिटर नियम',
-    laundry: '🧺 लॉन्ड्री कहाँ है?',
-    fan: '🔧 पंखा काम नहीं कर रहा',
-    status: '🔍 शिकायत की स्थिति',
-    notices: '📢 आज के नोटिस'
-  },
-  Tamil: {
-    dinner: '🍽️ இன்று இரவு உணவு என்ன?',
-    timing: '⏰ இரவு உணவு நேரம் என்ன?',
-    rules: '📜 பார்வையாளர் விதிகள்',
-    laundry: '🧺 துணி துவைக்கும் இடம்',
-    fan: '🔧 பேன் வேலை செய்யவில்லை',
-    status: '🔍 புகாரின் நிலை',
-    notices: '📢 இன்றைய அறிவிப்புகள்'
-  },
-  Telugu: {
-    dinner: '🍽️ ఈరోజు డిన్నర్ ఏమిటి?',
-    timing: '⏰ డిన్నర్ సమయం ఎంత?',
-    rules: '📜 విజిటర్ నిబంధనలు',
-    laundry: '🧺 లాండ్రీ ఎక్కడ ఉంది?',
-    fan: '🔧 ఫ్యాన్ పనిచేయడం లేదు',
-    status: '🔍 ఫిర్యాదు స్థితి',
-    notices: '📢 నేటి నోటీసులు'
-  },
-  Kannada: {
-    dinner: '🍽️ ಇಂದಿನ ಊಟ ಏನು?',
-    timing: '⏰ ಊಟದ ಸಮಯ ಎಷ್ಟು?',
-    rules: '📜 ಭೇಟಿಯ ನಿಯಮಗಳು',
-    laundry: '🧺 ಲಾಂಡ್ರಿ ಎಲ್ಲಿದೆ?',
-    fan: '🔧 ಫ್ಯಾನ್ ಕೆಲಸ ಮಾಡುತ್ತಿಲ್ಲ',
-    status: '🔍 ದೂರಿನ ಸ್ಥಿತಿ',
-    notices: '📢 ಇಂದಿನ ನೋಟಿಸ್‌ಗಳು'
-  }
-};
+// Suggestions are sent as-is; the agent replies in the guest's selected language.
+const SUGGESTIONS = [
+  'What time is check-in and check-out?',
+  'What are the breakfast hours?',
+  'Is the pool open today?',
+  'I’d like to book a room',
+  'Can I get a late checkout?',
+  'What’s happening at the hotel today?',
+];
 
 const PLACEHOLDERS: Record<string, string> = {
-  English: 'Ask me anything about your hostel (mess menu, timings, rules, maintenance)...',
-  Malayalam: 'ഹോസ്റ്റലിനെക്കുറിച്ച് എന്തും ചോദിക്കുക...',
-  Hindi: 'अपने हॉस्टल के बारे में कुछ भी पूछें...',
-  Tamil: 'உங்கள் ஹாஸ்டல் பற்றி எதையும் கேட்கவும்...',
-  Telugu: 'మీ హాస్టల్ గురించి ఏదైనా అడగండి...',
-  Kannada: 'ನಿಮ್ಮ ಹಾಸ್ಟೆಲ್ ಬಗ್ಗೆ ಕೇಳಿ...'
+  English: 'Ask about your stay…',
+  Malayalam: 'നിങ്ങളുടെ താമസത്തെക്കുറിച്ച് ചോദിക്കൂ…',
+  Hindi: 'अपने ठहरने के बारे में पूछें…',
+  Tamil: 'உங்கள் தங்குதல் பற்றி கேளுங்கள்…',
+  Telugu: 'మీ బస గురించి అడగండి…',
+  Kannada: 'ನಿಮ್ಮ ವಾಸ್ತವ್ಯದ ಬಗ್ಗೆ ಕೇಳಿ…',
 };
 
-export default function ResidentHostelAssistantPage({ params }: { params?: { agent_id?: string } }) {
+const LANGUAGES = ['English', 'Hindi', 'Malayalam', 'Tamil', 'Telugu', 'Kannada'];
+
+const FRIENDLY_ERROR = 'Sorry — I couldn’t reach the concierge just now. Please try again in a moment, or contact the front desk.';
+
+export default function GuestConciergePage({ params }: { params?: { agent_id?: string } }) {
   const agentId = params?.agent_id || '';
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [guestToken, setGuestToken] = useState<string | null>(null);
@@ -150,10 +97,15 @@ export default function ResidentHostelAssistantPage({ params }: { params?: { age
     { sender: 'agent', text: WELCOME_GREETINGS.English }
   ]);
   const [propertyTitle, setPropertyTitle] = useState('AI Concierge Assistant');
-  const [propertySubtitle, setPropertySubtitle] = useState('Digital Guest Services');
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, isLoading]);
 
   // Restore guest session from sessionStorage
   useEffect(() => {
@@ -193,7 +145,7 @@ export default function ResidentHostelAssistantPage({ params }: { params?: { age
         try {
           const data = JSON.parse(event.data);
           if (data.type === 'LIVE_UPDATE_CHANGED') {
-            setStatusNotice(`⚡ Live Update: ${data.title || 'New operational update available'}`);
+            setStatusNotice(data.title || 'New update from the hotel');
             setTimeout(() => setStatusNotice(null), 6000);
           }
         } catch (e) {
@@ -241,9 +193,9 @@ export default function ResidentHostelAssistantPage({ params }: { params?: { age
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const errorMsg = data.detail || (data.error && data.error.message) || `Error (${res.status}): Failed to send message.`;
-        setMessages(prev => [...prev, { sender: 'user', text: queryText }, { sender: 'agent', text: errorMsg }]);
-        return errorMsg;
+        console.warn('Concierge request failed', res.status, data.detail || data.error);
+        setMessages(prev => [...prev, { sender: 'user', text: queryText }, { sender: 'agent', text: FRIENDLY_ERROR }]);
+        return FRIENDLY_ERROR;
       }
       if (data.conversation_id) {
         setConversationId(data.conversation_id);
@@ -261,7 +213,7 @@ export default function ResidentHostelAssistantPage({ params }: { params?: { age
       return data.response;
     } catch (e: any) {
       console.error("Voice execution error:", e);
-      const errMsg = `Connection error: ${e.message || 'Unable to connect to assistant.'}`;
+      const errMsg = FRIENDLY_ERROR;
       setMessages(prev => [...prev, { sender: 'user', text: queryText }, { sender: 'agent', text: errMsg }]);
       return errMsg;
     }
@@ -342,9 +294,10 @@ export default function ResidentHostelAssistantPage({ params }: { params?: { age
     } catch (e) {}
 
     if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
-      triggerSampleVoiceTurn();
+      setVoiceError('Voice input isn’t supported in this browser. Try Chrome or Edge, or switch to chat.');
       return;
     }
+    setVoiceError(null);
 
     try {
       const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
@@ -366,9 +319,15 @@ export default function ResidentHostelAssistantPage({ params }: { params?: { age
         }
       };
 
-      recognition.onerror = () => {
+      recognition.onerror = (event: any) => {
         setVoiceState('idle');
-        triggerSampleVoiceTurn();
+        setVoiceError(
+          event?.error === 'not-allowed' || event?.error === 'service-not-allowed'
+            ? 'Microphone access was blocked. Allow it in your browser settings and try again.'
+            : event?.error === 'no-speech'
+            ? 'I didn’t catch that. Tap the microphone and try again.'
+            : 'Voice input stopped unexpectedly. Please try again.'
+        );
       };
 
       recognition.onend = () => {
@@ -379,7 +338,8 @@ export default function ResidentHostelAssistantPage({ params }: { params?: { age
 
       recognition.start();
     } catch (e) {
-      triggerSampleVoiceTurn();
+      setVoiceState('idle');
+      setVoiceError('Voice input couldn’t start. Please try again or switch to chat.');
     }
   };
 
@@ -425,222 +385,186 @@ export default function ResidentHostelAssistantPage({ params }: { params?: { age
         }
         setMessages(prev => [...prev, { sender: 'agent', text: data.response || 'Message received.' }]);
       } else {
-        const errorDetail = data.detail || (data.error && data.error.message) || `Error (${res.status}): Failed to send message.`;
-        setMessages(prev => [...prev, { sender: 'agent', text: errorDetail }]);
+        console.warn('Concierge request failed', res.status, data.detail || data.error);
+        setMessages(prev => [...prev, { sender: 'agent', text: FRIENDLY_ERROR }]);
       }
     } catch (err: any) {
-      setMessages(prev => [...prev, { sender: 'agent', text: `Network error: ${err.message || 'Unable to connect to assistant.'}` }]);
+      console.warn('Concierge network error', err);
+      setMessages(prev => [...prev, { sender: 'agent', text: FRIENDLY_ERROR }]);
     } finally {
       setIsLoading(false);
     }
   };
 
-  const triggerSampleVoiceTurn = (queryText?: string) => {
-    const activeLang = languageRef.current || language;
-    const chipsForLang = ACTION_CHIPS[activeLang] || ACTION_CHIPS.English;
-    const sampleQuery = (queryText && activeLang === 'English') ? queryText : chipsForLang.dinner;
-    setVoiceState('listening');
-    setTimeout(() => setVoiceState('thinking'), 1500);
-    setTimeout(async () => {
-      const reply = await sendVoiceMessage(sampleQuery);
-      if (reply) speakResponse(reply);
-      else setVoiceState('idle');
-    }, 3000);
+  const currentPlaceholder = PLACEHOLDERS[language] || PLACEHOLDERS.English;
+  const onlyGreeting = messages.length <= 1;
+
+  const changeLanguage = (newLang: string) => {
+    languageRef.current = newLang;
+    setLanguage(newLang);
+    setMessages((prev) => {
+      const newGreeting = WELCOME_GREETINGS[newLang] || WELCOME_GREETINGS.English;
+      if (prev.length === 0) return [{ sender: 'agent', text: newGreeting }];
+      if (prev.length === 1 && prev[0].sender === 'agent') return [{ sender: 'agent', text: newGreeting }];
+      return prev;
+    });
   };
 
-  const currentChips = ACTION_CHIPS[language] || ACTION_CHIPS.English;
-  const currentPlaceholder = PLACEHOLDERS[language] || PLACEHOLDERS.English;
+  const initials = propertyTitle
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
 
   return (
-    <div className="min-h-screen bg-white text-zinc-900 flex flex-col justify-between max-w-4xl mx-auto border-x border-zinc-200 font-sans shadow-sm">
-      {/* 1-Click Unified Portal Switcher */}
-      <div className="flex items-center justify-between bg-zinc-100 p-2 border-b border-zinc-200 text-xs font-semibold px-4">
-        <span className="text-zinc-500 font-mono text-[11px] font-semibold">PORTAL SWITCHER:</span>
-        <div className="flex items-center gap-1">
-          <Link href="/app/dashboard" className="px-3 py-1 rounded-lg text-zinc-600 hover:text-zinc-900 transition-colors">
-            🏨 Hostel SaaS Admin
-          </Link>
-          <Link href={`/guest/${agentId}`} className="px-3 py-1 rounded-lg bg-zinc-900 text-white shadow-xs">
-            💬 Resident AI Chat
-          </Link>
-          <Link href="/platform/dashboard" className="px-3 py-1 rounded-lg text-zinc-600 hover:text-zinc-900 transition-colors">
-            🛡️ Super Admin
-          </Link>
-        </div>
-      </div>
-
-      {/* Hostel Assistant Header */}
-      <header className="p-5 border-b border-zinc-200 bg-white flex items-center justify-between sticky top-0 z-50">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-zinc-900 text-white font-bold flex items-center justify-center text-xl shadow-xs">
-            🏢
+    <div className="flex h-[100dvh] flex-col bg-zinc-50">
+      {/* Header */}
+      <header className="z-20 border-b border-zinc-200/70 bg-white/80 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-3xl items-center gap-3 px-4">
+          <div className="relative">
+            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-zinc-950 text-xs font-semibold text-white shadow-inner-top">{initials || 'AI'}</div>
+            <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
           </div>
-          <div>
-            <h1 className="text-base font-bold text-zinc-900 flex items-center gap-2">
-              Hostel Assistant <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-            </h1>
-            <p className="text-xs text-zinc-500 font-medium">Ask me anything about your hostel</p>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-sm font-semibold text-zinc-950">{propertyTitle}</h1>
+            <p className="text-xs text-zinc-500">Typically replies instantly</p>
           </div>
-        </div>
 
-        {/* Header Right Actions */}
-        <div className="flex items-center gap-3">
-          <select 
+          <label className="sr-only" htmlFor="guest-language">Language</label>
+          <select
+            id="guest-language"
             value={language}
-            onChange={(e) => {
-              const newLang = e.target.value;
-              languageRef.current = newLang;
-              setLanguage(newLang);
-              setMessages(prev => {
-                const newGreeting = WELCOME_GREETINGS[newLang] || WELCOME_GREETINGS.English;
-                if (prev.length === 0) return [{ sender: 'agent', text: newGreeting }];
-                if (prev[0].sender === 'agent') {
-                  const copy = [...prev];
-                  copy[0] = { sender: 'agent', text: newGreeting };
-                  return copy;
-                }
-                return prev;
-              });
-            }}
-            className="bg-zinc-50 border border-zinc-200 rounded-lg px-3 py-1.5 text-xs text-zinc-800 focus:outline-none font-semibold cursor-pointer"
+            onChange={(e) => changeLanguage(e.target.value)}
+            className="h-8 cursor-pointer rounded-lg border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 shadow-2xs focus:border-brand-500 focus:outline-none"
           >
-            {['English', 'Malayalam', 'Hindi', 'Tamil', 'Kannada', 'Telugu'].map(lang => (
+            {LANGUAGES.map((lang) => (
               <option key={lang} value={lang}>{lang}</option>
             ))}
           </select>
 
-          <div className="flex bg-zinc-100 p-1 rounded-xl border border-zinc-200 text-xs font-semibold">
-            <button 
-              onClick={() => setMode('chat')}
-              className={`px-3 py-1 rounded-lg transition-colors ${mode === 'chat' ? 'bg-zinc-900 text-white shadow-xs' : 'text-zinc-600 hover:text-zinc-900'}`}
-            >
-              💬 Text Chat
-            </button>
-            <button 
-              onClick={() => setMode('voice')}
-              className={`px-3 py-1 rounded-lg transition-colors ${mode === 'voice' ? 'bg-zinc-900 text-white shadow-xs' : 'text-zinc-600 hover:text-zinc-900'}`}
-            >
-              🎙️ Indic Voice
-            </button>
+          <div className="flex rounded-lg bg-zinc-100 p-0.5 text-xs font-medium" role="tablist" aria-label="Mode">
+            {(['chat', 'voice'] as const).map((m) => (
+              <button
+                key={m}
+                role="tab"
+                aria-selected={mode === m}
+                onClick={() => setMode(m)}
+                className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 transition-all ${mode === m ? 'bg-white text-zinc-950 shadow-card' : 'text-zinc-500 hover:text-zinc-800'}`}
+              >
+                {m === 'chat' ? <MessageSquare className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">{m === 'chat' ? 'Chat' : 'Voice'}</span>
+              </button>
+            ))}
           </div>
         </div>
+        {statusNotice && (
+          <div className="animate-fade-in border-t border-brand-100 bg-brand-50 px-4 py-2 text-center text-xs font-medium text-brand-800" role="status">
+            <Radio className="mr-1.5 inline h-3.5 w-3.5" /> {statusNotice}
+          </div>
+        )}
       </header>
 
-      {/* Main Container */}
-      <main className="flex-1 p-6 flex flex-col justify-between overflow-y-auto space-y-6">
-        {mode === 'voice' ? (
-          <div className="flex-1 flex flex-col items-center justify-center space-y-6 py-6">
+      {mode === 'voice' ? (
+        <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center overflow-hidden px-4">
+          <div className="flex flex-1 flex-col items-center justify-center gap-6 py-8">
             <VoiceOrb state={voiceState} onToggleRecord={startVoiceInput} />
-            <div className="text-center space-y-2">
-              <h2 className="text-base font-bold text-zinc-900">
-                {(VOICE_STATUS_TEXTS[language] || VOICE_STATUS_TEXTS.English)[voiceState]}
-              </h2>
-              <p className="text-xs text-zinc-500 max-w-sm font-medium">
-                Supports Sarvam AI Malayalam, Hindi, Tamil, Telugu, Kannada & English voice reception.
-              </p>
+            <div className="text-center" aria-live="polite">
+              <p className="text-base font-semibold text-zinc-950">{(VOICE_STATUS_TEXTS[language] || VOICE_STATUS_TEXTS.English)[voiceState]}</p>
+              {voiceError ? (
+                <p className="mt-1.5 max-w-sm text-sm text-rose-600">{voiceError}</p>
+              ) : (
+                <p className="mt-1.5 max-w-sm text-sm text-zinc-500">Speak in {language}. The concierge will answer out loud.</p>
+              )}
             </div>
-
-            {/* Real-time Voice Message Transcript Stream */}
-            <div className="w-full max-w-xl space-y-3 mt-4 max-h-[220px] overflow-y-auto border-t border-zinc-200 pt-4 px-2">
-              <div className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider text-center">
-                🎙️ Voice Conversation Log
-              </div>
-              {messages.map((m, idx) => (
+          </div>
+          {messages.length > 1 && (
+            <div className="mb-4 max-h-[30vh] w-full space-y-2 overflow-y-auto rounded-2xl bg-white p-4 shadow-card">
+              {messages.slice(1).map((m, idx) => (
                 <div key={idx} className={`flex ${m.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs shadow-2xs ${
-                    m.sender === 'user' 
-                      ? 'bg-zinc-900 text-white rounded-br-none' 
-                      : 'bg-white border border-zinc-200 text-zinc-800 rounded-bl-none font-medium'
-                  }`}>
-                    {m.text}
-                  </div>
+                  <div className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm ${m.sender === 'user' ? 'rounded-br-md bg-zinc-950 text-white' : 'rounded-bl-md bg-zinc-100 text-zinc-800'}`}>{m.text}</div>
                 </div>
               ))}
             </div>
-          </div>
-        ) : (
-          <div className="space-y-4 max-h-[600px] overflow-y-auto pr-2">
-            {messages.map((m, idx) => (
-              <div key={idx} className={`flex ${m.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
-                <div className={`max-w-[80%] rounded-2xl px-5 py-3 text-sm shadow-2xs ${
-                  m.sender === 'user' 
-                    ? 'bg-zinc-900 text-white rounded-br-none' 
-                    : 'bg-white border border-zinc-200 text-zinc-800 rounded-bl-none'
-                }`}>
-                  {m.text}
-                </div>
-              </div>
-            ))}
-
-            {/* AI Thinking Animation */}
-            {isLoading && (
-              <div className="flex justify-start items-center gap-2">
-                <div className="max-w-[80%] rounded-2xl px-5 py-3 text-sm bg-white border border-zinc-200 text-zinc-800 rounded-bl-none flex items-center gap-3 shadow-xs">
-                  <div className="flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4 text-emerald-600 animate-spin" />
-                    <span className="text-xs font-semibold text-zinc-600">
-                      {THINKING_TEXTS[language] || THINKING_TEXTS.English}
-                    </span>
+          )}
+        </main>
+      ) : (
+        <>
+          <main className="flex-1 overflow-y-auto" aria-live="polite">
+            <div className="mx-auto max-w-3xl space-y-4 px-4 py-6">
+              {messages.map((m, idx) =>
+                m.sender === 'user' ? (
+                  <div key={idx} className="flex animate-fade-up justify-end">
+                    <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-zinc-950 px-4 py-2.5 text-[15px] leading-relaxed text-white shadow-xs">{m.text}</div>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.3s]"></span>
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.15s]"></span>
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-bounce"></span>
+                ) : (
+                  <div key={idx} className="flex animate-fade-up items-end gap-2.5">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-950 text-[10px] font-semibold text-white">{initials || 'AI'}</div>
+                    <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-bl-md bg-white px-4 py-2.5 text-[15px] leading-relaxed text-zinc-800 shadow-card">{m.text}</div>
+                  </div>
+                )
+              )}
+
+              {isLoading && (
+                <div className="flex items-end gap-2.5" aria-label={THINKING_TEXTS[language] || THINKING_TEXTS.English}>
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-950 text-[10px] font-semibold text-white">{initials || 'AI'}</div>
+                  <div className="flex items-center gap-1 rounded-2xl rounded-bl-md bg-white px-4 py-3.5 shadow-card">
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400 [animation-delay:-0.3s]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400 [animation-delay:-0.15s]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400" />
                   </div>
                 </div>
-              </div>
-            )}
-          </div>
-        )}
+              )}
 
-        {/* Quick Action Chips */}
-        {mode === 'chat' && (
-          <div className="py-3 flex gap-2 overflow-x-auto border-t border-zinc-200">
-            <button onClick={() => handleSendMessage(currentChips.dinner)} className="px-3 py-1.5 rounded-lg bg-white border border-zinc-200 text-zinc-700 text-xs font-medium hover:bg-zinc-100 whitespace-nowrap shadow-xs cursor-pointer">
-              {currentChips.dinner}
-            </button>
-            <button onClick={() => handleSendMessage(currentChips.timing)} className="px-3 py-1.5 rounded-lg bg-white border border-zinc-200 text-zinc-700 text-xs font-medium hover:bg-zinc-100 whitespace-nowrap shadow-xs cursor-pointer">
-              {currentChips.timing}
-            </button>
-            <button onClick={() => handleSendMessage(currentChips.rules)} className="px-3 py-1.5 rounded-lg bg-white border border-zinc-200 text-zinc-700 text-xs font-medium hover:bg-zinc-100 whitespace-nowrap shadow-xs cursor-pointer">
-              {currentChips.rules}
-            </button>
-            <button onClick={() => handleSendMessage(currentChips.laundry)} className="px-3 py-1.5 rounded-lg bg-white border border-zinc-200 text-zinc-700 text-xs font-medium hover:bg-zinc-100 whitespace-nowrap shadow-xs cursor-pointer">
-              {currentChips.laundry}
-            </button>
-            <button onClick={() => handleSendMessage(currentChips.fan)} className="px-3 py-1.5 rounded-lg bg-white border border-zinc-200 text-zinc-700 text-xs font-medium hover:bg-zinc-100 whitespace-nowrap shadow-xs cursor-pointer">
-              {currentChips.fan}
-            </button>
-            <button onClick={() => handleSendMessage(currentChips.status)} className="px-3 py-1.5 rounded-lg bg-white border border-zinc-200 text-zinc-700 text-xs font-medium hover:bg-zinc-100 whitespace-nowrap shadow-xs cursor-pointer">
-              {currentChips.status}
-            </button>
-            <button onClick={() => handleSendMessage(currentChips.notices)} className="px-3 py-1.5 rounded-lg bg-white border border-zinc-200 text-zinc-700 text-xs font-medium hover:bg-zinc-100 whitespace-nowrap shadow-xs cursor-pointer">
-              {currentChips.notices}
-            </button>
-          </div>
-        )}
-      </main>
+              {onlyGreeting && !isLoading && (
+                <div className="grid gap-2 pt-2 sm:grid-cols-2">
+                  {SUGGESTIONS.map((q) => (
+                    <button
+                      key={q}
+                      onClick={() => handleSendMessage(q)}
+                      className="rounded-xl bg-white px-4 py-3 text-left text-sm text-zinc-700 shadow-card transition-all hover:-translate-y-px hover:text-zinc-950 hover:shadow-card-hover"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div ref={endRef} />
+            </div>
+          </main>
 
-      {/* Footer Input Bar */}
-      {mode === 'chat' && (
-        <footer className="p-5 border-t border-zinc-200 bg-white">
-          <div className="flex items-center gap-3">
-            <input 
-              type="text" 
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
-              placeholder={currentPlaceholder}
-              className="flex-1 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm text-zinc-900 focus:outline-none focus:border-zinc-400 font-sans"
-            />
-            <button 
-              onClick={() => handleSendMessage()}
-              className="px-5 py-2.5 bg-zinc-900 hover:bg-black text-white font-semibold text-xs rounded-xl shadow-xs transition-colors flex items-center gap-1.5"
+          <footer className="border-t border-zinc-200/70 bg-white/80 backdrop-blur-xl">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSendMessage();
+              }}
+              className="mx-auto flex max-w-3xl items-center gap-2 px-4 py-3"
             >
-              <Send className="w-3.5 h-3.5" /> Send
-            </button>
-          </div>
-        </footer>
+              <label htmlFor="guest-message" className="sr-only">Message</label>
+              <input
+                id="guest-message"
+                type="text"
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                placeholder={currentPlaceholder}
+                autoComplete="off"
+                maxLength={2000}
+                className="yc-input h-11 flex-1 rounded-xl text-[15px]"
+              />
+              <button
+                type="submit"
+                disabled={isLoading || !inputText.trim()}
+                aria-label="Send message"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-zinc-950 text-white shadow-xs shadow-inner-top transition-all hover:bg-zinc-800 active:scale-95 disabled:bg-zinc-200 disabled:text-zinc-400"
+              >
+                <Send className="h-4 w-4" />
+              </button>
+            </form>
+            <p className="pb-3 text-center text-[11px] text-zinc-400">AI concierge · answers are based on the hotel’s information</p>
+          </footer>
+        </>
       )}
     </div>
   );

@@ -160,7 +160,7 @@ export default function PlatformDashboardPage() {
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-800 text-[10px] font-mono font-semibold uppercase tracking-wider mb-2">
             <span>⚡ Platform Operator Control Plane</span>
           </div>
-          <h1 className="text-2xl font-bold text-zinc-900 flex items-center gap-3">
+          <h1 className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums flex items-center gap-3">
             Super Admin Real-Time Dashboard
             {isLiveConnected ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
@@ -207,7 +207,7 @@ export default function PlatformDashboardPage() {
               <span className="text-[11px] font-semibold uppercase tracking-wider">Organizations</span>
               <Building2 className="w-4 h-4 text-zinc-400" />
             </div>
-            <div className="text-2xl font-bold text-zinc-900 font-mono">{telemetry.total_organizations || orgs.length || 1}</div>
+            <div className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">{telemetry.total_organizations || orgs.length || 1}</div>
             <div className="flex items-center justify-between text-xs font-mono pt-1">
               <span className="text-emerald-600 font-semibold">● {telemetry.active_organizations || 1} Active</span>
               <span className="text-zinc-400">0 Suspended</span>
@@ -219,7 +219,7 @@ export default function PlatformDashboardPage() {
               <span className="text-[11px] font-semibold uppercase tracking-wider">Active Agents</span>
               <Bot className="w-4 h-4 text-emerald-600" />
             </div>
-            <div className="text-2xl font-bold text-zinc-900 font-mono">{telemetry.active_agents || 1}</div>
+            <div className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">{telemetry.active_agents || 1}</div>
             <div className="flex items-center justify-between text-xs font-mono pt-1">
               <span className="text-emerald-600 font-semibold">● {telemetry.online_agents || 1} Online</span>
               <span className="text-zinc-400">{telemetry.offline_agents || 0} Offline</span>
@@ -231,7 +231,7 @@ export default function PlatformDashboardPage() {
               <span className="text-[11px] font-semibold uppercase tracking-wider">Connected Sources</span>
               <Zap className="w-4 h-4 text-amber-500" />
             </div>
-            <div className="text-2xl font-bold text-zinc-900 font-mono">{telemetry.connected_integrations || 1}</div>
+            <div className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">{telemetry.connected_integrations || 1}</div>
             <div className="flex items-center justify-between text-xs font-mono pt-1">
               <span className="text-emerald-600 font-semibold">● Synchronized</span>
               <span className="text-zinc-400">{telemetry.failed_integrations || 0} Failed</span>

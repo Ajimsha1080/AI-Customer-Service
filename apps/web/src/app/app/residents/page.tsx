@@ -100,8 +100,8 @@ export default function HostelResidentsPage() {
     <div className="max-w-6xl mx-auto space-y-8 font-sans">
       <div className="flex items-center justify-between border-b border-zinc-200 pb-6">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">Resident & Guest Directory</h1>
-          <p className="text-xs text-zinc-500 mt-1">Manage hospitality guests, room allocations, fee statuses, and contact profiles.</p>
+          <h1 className="yc-page-title">Guests & residents</h1>
+          <p className="yc-page-subtitle">Guest profiles, room allocations, payment status and contact details.</p>
         </div>
 
         <div className="flex items-center gap-3">

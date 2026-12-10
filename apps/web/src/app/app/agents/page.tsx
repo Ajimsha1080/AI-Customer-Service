@@ -97,8 +97,8 @@ export default function AppAgentsPage() {
     <div className="max-w-6xl mx-auto space-y-8 font-sans">
       <div className="flex items-center justify-between border-b border-zinc-200 pb-6">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">AI Concierge & Agents</h1>
-          <p className="text-xs text-zinc-500 mt-1">Deploy, configure, and monitor AI agents with real-time tool calling and web widget snippets.</p>
+          <h1 className="yc-page-title">AI agents</h1>
+          <p className="yc-page-subtitle">Your guest-facing assistants, what they can do, and how to add them to your website.</p>
         </div>
 
         <button

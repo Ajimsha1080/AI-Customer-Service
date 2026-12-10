@@ -14,8 +14,8 @@ export default function PlatformSubscriptionsPage() {
   return (
     <div className="max-w-6xl mx-auto space-y-8 font-sans">
       <div className="border-b border-zinc-200 pb-6">
-        <h1 className="text-2xl font-bold text-zinc-900">SaaS Subscription Plans & Entitlements</h1>
-        <p className="text-xs text-zinc-500 mt-1">Global subscription tiers, conversation caps, agent limits, and pricing synced with backend PLAN_LIMITS.</p>
+        <h1 className="yc-page-title">Subscription plans</h1>
+        <p className="yc-page-subtitle">Plan tiers, limits and pricing offered to customers.</p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
@@ -25,7 +25,7 @@ export default function PlatformSubscriptionsPage() {
               <span className="yc-badge">
                 {p.name}
               </span>
-              <h3 className="text-2xl font-bold text-zinc-900 mt-4 font-mono">{p.price}</h3>
+              <h3 className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums mt-4 font-mono">{p.price}</h3>
               <ul className="mt-5 space-y-2 text-xs text-zinc-700 font-medium">
                 <li className="flex items-center gap-2"><CheckCircle2 className="w-3.5 h-3.5 text-zinc-600" /> Max {p.agents} Agents</li>
                 <li className="flex items-center gap-2"><CheckCircle2 className="w-3.5 h-3.5 text-zinc-600" /> Max {p.properties} Properties</li>

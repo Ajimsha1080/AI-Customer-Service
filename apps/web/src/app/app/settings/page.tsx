@@ -109,8 +109,8 @@ export default function AppSettingsPage() {
 
       {/* Header */}
       <div className="border-b border-zinc-200 pb-6">
-        <h1 className="text-2xl font-bold text-zinc-900">Workspace & Team Settings</h1>
-        <p className="text-xs text-zinc-500 mt-1">Configure tenant properties, manage staff members, and issue invites.</p>
+        <h1 className="yc-page-title">Settings</h1>
+        <p className="yc-page-subtitle">Your workspace details, team members and invitations.</p>
       </div>
 
       {loading ? (

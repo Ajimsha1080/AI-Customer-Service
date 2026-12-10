@@ -48,8 +48,8 @@ export default function PlatformSettingsPage() {
   return (
     <div className="max-w-4xl mx-auto space-y-8 font-sans">
       <div className="border-b border-zinc-200 pb-6">
-        <h1 className="text-2xl font-bold text-zinc-900">Platform Infrastructure Settings</h1>
-        <p className="text-xs text-zinc-500 mt-1">
+        <h1 className="yc-page-title">Platform settings</h1>
+        <p className="yc-page-subtitle">
           Managed provider keys and multi-tenant security policies. Secrets are loaded from secure KMS / environment config and masked.
         </p>
       </div>

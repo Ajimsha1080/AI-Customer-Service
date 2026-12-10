@@ -27,8 +27,8 @@ export default function PlatformAgentsPage() {
   return (
     <div className="max-w-6xl mx-auto space-y-8 font-sans">
       <div className="border-b border-zinc-200 pb-6">
-        <h1 className="text-2xl font-bold text-zinc-900">Platform Agent Runtimes</h1>
-        <p className="text-xs text-zinc-500 mt-1">All stateful AI agent runtimes executed on the Shared Multi-Tenant Cluster.</p>
+        <h1 className="yc-page-title">Agents</h1>
+        <p className="yc-page-subtitle">Every AI agent across all tenants.</p>
       </div>
 
       <div className="yc-card p-6 space-y-4">

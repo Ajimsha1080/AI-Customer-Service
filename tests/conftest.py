@@ -22,7 +22,11 @@ async def prepare_db():
         from services.common.redis_service import get_redis_client
         r = await get_redis_client()
         if r:
-            await r.flushdb()
+            # Delete only this application's keys. Never FLUSHDB: a developer's local Redis
+            # may be shared with other projects, and flushing it would destroy their data.
+            for pattern in ("hac:*", "LIMITER*", "slowapi*"):
+                async for key in r.scan_iter(match=pattern, count=500):
+                    await r.delete(key)
     except Exception:
         pass
     # When Redis is unreachable locally, slowapi falls back to in-memory storage that flushdb() does not clear.

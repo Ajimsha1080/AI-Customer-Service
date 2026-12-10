@@ -297,8 +297,8 @@ export default function AppLiveUpdatesPage() {
       {/* Page Header */}
       <div className="flex items-center justify-between border-b border-zinc-200 pb-6">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">Live Information</h1>
-          <p className="text-xs text-zinc-500 mt-1">Real-time control center for mess timings, notices, facility availability, room status, and ERP data connections.</p>
+          <h1 className="yc-page-title">Live updates</h1>
+          <p className="yc-page-subtitle">Today’s notices, opening hours, facility status and connected data — agents pick up changes instantly.</p>
         </div>
 
         <div className="flex items-center gap-3">

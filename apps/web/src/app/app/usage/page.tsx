@@ -31,8 +31,8 @@ export default function AppUsagePage() {
   return (
     <div className="max-w-6xl mx-auto space-y-8 font-sans">
       <div className="border-b border-zinc-200 pb-6">
-        <h1 className="text-2xl font-bold text-zinc-900">Organization Usage Metering</h1>
-        <p className="text-xs text-zinc-500 mt-1">Track token consumption, voice gateway minutes, and dynamic tool calls per property and agent.</p>
+        <h1 className="yc-page-title">Usage</h1>
+        <p className="yc-page-subtitle">AI messages, voice minutes and actions used this month, by property and agent.</p>
       </div>
 
       {loading ? (
@@ -47,7 +47,7 @@ export default function AppUsagePage() {
               <span className="text-[11px] font-semibold uppercase tracking-wider">Total LLM Tokens Consumed</span>
               <Cpu className="w-4 h-4 text-zinc-600" />
             </div>
-            <div className="text-2xl font-bold text-zinc-900">{(usage?.total_tokens || 0).toLocaleString()} Tokens</div>
+            <div className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">{(usage?.total_tokens || 0).toLocaleString()} Tokens</div>
             <p className="text-xs text-emerald-600 mt-1.5 font-semibold font-sans">Live Metered Usage</p>
           </div>
 
@@ -56,7 +56,7 @@ export default function AppUsagePage() {
               <span className="text-[11px] font-semibold uppercase tracking-wider">Voice Gateway</span>
               <Zap className="w-4 h-4 text-zinc-600" />
             </div>
-            <div className="text-2xl font-bold text-zinc-900">{usage?.voice_minutes || 0} Mins</div>
+            <div className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">{usage?.voice_minutes || 0} Mins</div>
             <p className="text-xs text-zinc-500 mt-1.5 font-sans">STT / TTS Synthesis</p>
           </div>
 
@@ -65,7 +65,7 @@ export default function AppUsagePage() {
               <span className="text-[11px] font-semibold uppercase tracking-wider">Estimated AI Cost</span>
               <DollarSign className="w-4 h-4 text-zinc-600" />
             </div>
-            <div className="text-2xl font-bold text-zinc-900">${(usage?.estimated_cost || 0).toFixed(4)}</div>
+            <div className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">${(usage?.estimated_cost || 0).toFixed(4)}</div>
             <p className="text-xs text-zinc-500 mt-1.5 font-sans">Metered infrastructure cost</p>
           </div>
         </div>

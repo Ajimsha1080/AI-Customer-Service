@@ -30,8 +30,8 @@ export default function PlatformAICostsPage() {
   return (
     <div className="max-w-6xl mx-auto space-y-8 font-sans">
       <div className="border-b border-zinc-200 pb-6">
-        <h1 className="text-2xl font-bold text-zinc-900">AI Infrastructure & Provider Cost Engine</h1>
-        <p className="text-xs text-zinc-500 mt-1">Track LLM token consumption and costs across model providers.</p>
+        <h1 className="yc-page-title">AI costs</h1>
+        <p className="yc-page-subtitle">Track LLM token consumption and costs across model providers.</p>
       </div>
 
       {loading ? (
@@ -43,7 +43,7 @@ export default function PlatformAICostsPage() {
               <span className="text-[11px] font-semibold uppercase tracking-wider">Total LLM Spend</span>
               <Cpu className="w-4 h-4 text-zinc-600" />
             </div>
-            <div className="text-2xl font-bold text-zinc-900 font-mono">${Number(totalCost).toFixed(2)}</div>
+            <div className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">${Number(totalCost).toFixed(2)}</div>
             <p className="text-xs text-zinc-500 mt-1.5 font-mono">Real Token Telemetry</p>
           </div>
 
@@ -52,7 +52,7 @@ export default function PlatformAICostsPage() {
               <span className="text-[11px] font-semibold uppercase tracking-wider">Active Agent Runtimes</span>
               <Zap className="w-4 h-4 text-zinc-600" />
             </div>
-            <div className="text-2xl font-bold text-zinc-900 font-mono">{metrics.active_agents || 0} Runtimes</div>
+            <div className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">{metrics.active_agents || 0} Runtimes</div>
             <p className="text-xs text-zinc-500 mt-1.5 font-mono">Multi-Tenant Cluster</p>
           </div>
 
@@ -61,7 +61,7 @@ export default function PlatformAICostsPage() {
               <span className="text-[11px] font-semibold uppercase tracking-wider">Cost per 1k Conversations</span>
               <DollarSign className="w-4 h-4 text-zinc-600" />
             </div>
-            <div className="text-2xl font-bold text-zinc-900 font-mono">${costPer1k}</div>
+            <div className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">${costPer1k}</div>
             <p className="text-xs text-zinc-500 mt-1.5 font-mono">Effective Unit Rate</p>
           </div>
         </div>

@@ -30,8 +30,8 @@ export default function PlatformSystemHealthPage() {
     <div className="max-w-6xl mx-auto space-y-8 font-sans">
       <div className="flex items-center justify-between border-b border-zinc-200 pb-6">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">Platform System Health & Cluster Status</h1>
-          <p className="text-xs text-zinc-500 mt-1">Real-time health monitoring of FastAPI gateway nodes, pgvector partitions, and Redis cache clusters.</p>
+          <h1 className="yc-page-title">System health</h1>
+          <p className="yc-page-subtitle">Live health of the API, database, vector search and cache.</p>
         </div>
 
         <span className="yc-badge-emerald flex items-center gap-1.5 font-mono">
@@ -48,7 +48,7 @@ export default function PlatformSystemHealthPage() {
               <Server className="w-4 h-4 text-zinc-700" />
               <h3 className="font-bold text-zinc-900 text-xs">FastAPI Gateway</h3>
             </div>
-            <p className="text-2xl font-bold text-zinc-900">{health.status === 'healthy' ? 'Healthy' : 'Degraded'}</p>
+            <p className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">{health.status === 'healthy' ? 'Healthy' : 'Degraded'}</p>
             <p className="text-[11px] text-emerald-700 font-semibold">Service: {health.service || 'Hospitality Cloud'}</p>
           </div>
 
@@ -57,7 +57,7 @@ export default function PlatformSystemHealthPage() {
               <Database className="w-4 h-4 text-zinc-700" />
               <h3 className="font-bold text-zinc-900 text-xs">Database Engine</h3>
             </div>
-            <p className="text-2xl font-bold text-zinc-900">{ready.database || 'Connected'}</p>
+            <p className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">{ready.database || 'Connected'}</p>
             <p className="text-[11px] text-emerald-700 font-semibold">SQLite / PostgreSQL AsyncSession</p>
           </div>
 
@@ -66,7 +66,7 @@ export default function PlatformSystemHealthPage() {
               <Cpu className="w-4 h-4 text-zinc-700" />
               <h3 className="font-bold text-zinc-900 text-xs">Vector Store & Redis</h3>
             </div>
-            <p className="text-2xl font-bold text-zinc-900">{ready.vector_store || 'Ready'}</p>
+            <p className="text-[28px] font-semibold leading-none tracking-tight text-zinc-950 tabular-nums">{ready.vector_store || 'Ready'}</p>
             <p className="text-[11px] text-emerald-700 font-semibold">Redis: {ready.redis || 'Connected'}</p>
           </div>
         </div>

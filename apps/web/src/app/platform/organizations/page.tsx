@@ -31,8 +31,8 @@ export default function PlatformOrganizationsPage() {
     <div className="max-w-6xl mx-auto space-y-8 font-sans">
       <div className="flex items-center justify-between border-b border-zinc-200 pb-6">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">Tenant Organizations Registry</h1>
-          <p className="text-xs text-zinc-500 mt-1">Manage paying SaaS customer accounts, subscriptions, properties count, and status.</p>
+          <h1 className="yc-page-title">Organizations</h1>
+          <p className="yc-page-subtitle">Customer accounts, their plans, property counts and status.</p>
         </div>
 
         <button className="yc-btn-primary flex items-center gap-1.5">
