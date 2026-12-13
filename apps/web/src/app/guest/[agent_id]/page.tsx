@@ -1,6 +1,7 @@
 'use client';
 import React, { useState, useRef, useEffect } from 'react';
 import { Mic, Send, Radio, MessageSquare } from 'lucide-react';
+import { useParams } from 'next/navigation';
 import { API_BASE } from '@/lib/api';
 import { VoiceOrb } from '../../../components/ui/voice-orb';
 
@@ -84,7 +85,9 @@ const LANGUAGES = ['English', 'Hindi', 'Malayalam', 'Tamil', 'Telugu', 'Kannada'
 
 const FRIENDLY_ERROR = 'Sorry — I couldn’t reach the concierge just now. Please try again in a moment, or contact the front desk.';
 
-export default function GuestConciergePage({ params }: { params?: { agent_id?: string } }) {
+export default function GuestConciergePage() {
+  // Next 15 passes route params to pages as a Promise; the hook reads them synchronously.
+  const params = useParams<{ agent_id: string }>();
   const agentId = params?.agent_id || '';
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [guestToken, setGuestToken] = useState<string | null>(null);
