@@ -202,7 +202,7 @@ class EmailDeliveryService:
             logger.warning(f"[EmailDelivery] Delivery skipped: {clean_email} is on suppression list.")
             return False
         from apps.api.config import settings
-        from_email = sender or getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@concierge-ai.com")
+        from_email = str(sender or getattr(settings, "DEFAULT_FROM_EMAIL", None) or "noreply@concierge-ai.com")
         provider = self._get_provider()
         txt = text_content or html_content
         return await provider.send(to_email=clean_email, subject=subject, text_content=txt, html_content=html_content, sender=from_email)
@@ -223,7 +223,7 @@ class EmailDeliveryService:
             return False
 
         from apps.api.config import settings
-        from_email = sender or getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@concierge-ai.com")
+        from_email = str(sender or getattr(settings, "DEFAULT_FROM_EMAIL", None) or "noreply@concierge-ai.com")
 
         text_body, html_body = self.render_templates(template_name, template_context)
         provider = self._get_provider()

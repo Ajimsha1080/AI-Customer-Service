@@ -59,7 +59,7 @@ class EnterpriseRetentionService:
         purged_messages = 0
         if conv_ids:
             res_del_msg = await db.execute(delete(Message).where(Message.conversation_id.in_(conv_ids)))
-            purged_messages = res_del_msg.rowcount or len(conv_ids)
+            purged_messages = getattr(res_del_msg, "rowcount", None) or len(conv_ids)
             await db.execute(delete(Conversation).where(Conversation.id.in_(conv_ids)))
 
         # Voice sessions purge
@@ -67,7 +67,7 @@ class EnterpriseRetentionService:
         if org_id:
             stmt_voice = stmt_voice.where(VoiceSession.organization_id == org_id)
         res_del_voice = await db.execute(stmt_voice)
-        purged_voice = res_del_voice.rowcount or 0
+        purged_voice = getattr(res_del_voice, "rowcount", None) or 0
 
         await db.flush()
         return {
@@ -86,7 +86,7 @@ class EnterpriseRetentionService:
         res = await db.execute(stmt)
         await db.flush()
         return {
-            "purged_audit_logs": res.rowcount or 0,
+            "purged_audit_logs": getattr(res, "rowcount", None) or 0,
             "cutoff_date": cutoff_date.isoformat()
         }
 

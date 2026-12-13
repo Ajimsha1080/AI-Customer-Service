@@ -116,6 +116,8 @@ def register_error_handlers(app: FastAPI) -> None:
     """Registers unified error envelope handlers on the FastAPI application."""
     app.add_exception_handler(HTTPException, http_exception_handler)
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
-    app.add_exception_handler(RequestValidationError, validation_exception_handler)
-    app.add_exception_handler(CircuitBreakerOpenError, circuit_breaker_exception_handler)
+    # Starlette types handlers as taking a plain Exception; the narrower signatures are correct
+    # because each handler is registered only for its own exception class.
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(CircuitBreakerOpenError, circuit_breaker_exception_handler)  # type: ignore[arg-type]
     app.add_exception_handler(Exception, global_unhandled_exception_handler)

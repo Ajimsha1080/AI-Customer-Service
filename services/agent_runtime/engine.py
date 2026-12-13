@@ -22,7 +22,7 @@ from apps.api.config import settings
 try:
     import litellm
 except ImportError:
-    litellm = None
+    litellm = None  # type: ignore[assignment]
 
 logger = logging.getLogger("hospitality_agent_cloud.agent_runtime.engine")
 
@@ -501,7 +501,8 @@ class AgentRuntimeEngine:
                 tool_calls_executed.append(tool_res)
                 debug_trace["tools_called"].append(fn_name)
 
-                result_obj = tool_res.get("result") if isinstance(tool_res.get("result"), dict) else {}
+                raw_result = tool_res.get("result")
+                result_obj: Dict[str, Any] = raw_result if isinstance(raw_result, dict) else {}
                 if fn_name == "handoff_to_human" or result_obj.get("status") in ["HUMAN_REQUESTED", "HUMAN_HANDOFF_INITIATED"]:
                     agent_status = "HUMAN_REQUESTED"
 

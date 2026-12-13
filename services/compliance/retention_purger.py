@@ -55,7 +55,7 @@ class RetentionPurgerService:
             # Delete associated messages
             stmt_del_msg = delete(Message).where(Message.conversation_id.in_(conv_ids))
             res_del_msg = await db.execute(stmt_del_msg)
-            purged_messages_count = res_del_msg.rowcount or len(conv_ids)
+            purged_messages_count = getattr(res_del_msg, "rowcount", None) or len(conv_ids)
 
             # Delete conversations
             stmt_del_conv = delete(Conversation).where(Conversation.id.in_(conv_ids))
@@ -67,7 +67,7 @@ class RetentionPurgerService:
             VoiceSession.created_at < cutoff_date
         )
         res_del_voice = await db.execute(stmt_del_voice)
-        purged_voice_count = res_del_voice.rowcount or 0
+        purged_voice_count = getattr(res_del_voice, "rowcount", None) or 0
 
         await db.flush()
 

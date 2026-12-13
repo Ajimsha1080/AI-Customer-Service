@@ -667,7 +667,7 @@ class HospitalityToolRegistry:
             )
             res = await session.execute(stmt)
             rests = res.scalars().all()
-            menu_info = {}
+            menu_info: Dict[str, Any] = {}
             for r in rests:
                 menu_info[r.name] = {
                     "cuisine": getattr(r, "cuisine", "Multicuisine"),

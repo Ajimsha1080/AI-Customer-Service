@@ -399,7 +399,7 @@ async def update_knowledge_document(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Document '{document_id}' not found.")
 
     new_title = req.title or doc.title
-    new_content = req.content or doc.content
+    new_content = req.content or doc.content or ""
 
     try:
         # Re-index inside the request's session/transaction (one writer, tenant context already bound).
@@ -834,7 +834,8 @@ async def test_integration_source(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Integration source '{source_id}' not found.")
 
     validate_outbound_url_ssrf(src.source_url)
-    raw_secret = decrypt_value(src.credentials_json.get("encrypted")) if src.credentials_json else None
+    encrypted_secret = (src.credentials_json or {}).get("encrypted")
+    raw_secret = decrypt_value(encrypted_secret) if encrypted_secret else None
     headers = {}
     if raw_secret:
         if src.auth_type == "BEARER_TOKEN":
@@ -900,7 +901,8 @@ async def trigger_integration_sync(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Integration source '{source_id}' not found.")
 
     now = datetime.now(timezone.utc)
-    raw_secret = decrypt_value(src.credentials_json.get("encrypted")) if src.credentials_json else None
+    encrypted_secret = (src.credentials_json or {}).get("encrypted")
+    raw_secret = decrypt_value(encrypted_secret) if encrypted_secret else None
     headers = {}
     if raw_secret:
         if src.auth_type == "BEARER_TOKEN":

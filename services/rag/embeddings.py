@@ -140,7 +140,10 @@ class SentenceTransformersEmbeddingProvider(BaseEmbeddingProvider):
             return [v.tolist() for v in self._model.encode(inputs, convert_to_numpy=True, normalize_embeddings=True)]
         if _is_production():
             raise RuntimeError("In production, sentence-transformers model is required. Fallback provider is forbidden.")
-        return [self._fallback.embed_text(t) for t in texts]
+        if self._fallback is None:
+            self._fallback = LocalHashedEmbeddingProvider(dimension=self.dimension)
+        fallback = self._fallback
+        return [fallback.embed_text(t) for t in texts]
 
 
 class OpenAIEmbeddingProvider(BaseEmbeddingProvider):
@@ -155,7 +158,10 @@ class OpenAIEmbeddingProvider(BaseEmbeddingProvider):
         self._fallback: Optional[LocalHashedEmbeddingProvider] = None
 
     def _has_real_key(self) -> bool:
-        return bool(self.api_key) and not self.api_key.startswith(("sk-placeholder", "sk-dummy"))
+        key = self.api_key
+        if not key:
+            return False
+        return not key.startswith(("sk-placeholder", "sk-dummy"))
 
     def _get_client(self):
         if self._client is None:
@@ -196,7 +202,7 @@ def get_embedding_provider(provider_name: Optional[str] = None) -> BaseEmbedding
     """Returns the process-wide shared embedding provider (models are loaded once, not per request).
     In production a real provider (OpenAI or SentenceTransformers) is mandatory."""
     is_prod = _is_production()
-    selected = (provider_name or os.getenv("EMBEDDING_PROVIDER", "sentence_transformers" if is_prod else "local_hashed")).lower()
+    selected = str(provider_name or os.getenv("EMBEDDING_PROVIDER") or ("sentence_transformers" if is_prod else "local_hashed")).lower()
 
     if selected in ("openai", "openai_embeddings"):
         key = "openai"

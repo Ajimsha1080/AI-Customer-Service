@@ -315,7 +315,8 @@ async def update_member_role(
             detail=f"Caller ({caller_role_val}) cannot modify a member with equal or higher role ({target_current_role})."
         )
 
-    target_user.role = UserRole(target_role_str) if target_role_str in UserRole.__members__ else target_role_str
+    # Built-in roles become the enum; custom role names are stored as their string.
+    target_user.role = UserRole(target_role_str) if target_role_str in UserRole.__members__ else target_role_str  # type: ignore[assignment]
     await db.flush()
 
     # 5. Audit-log every change
@@ -620,7 +621,7 @@ async def update_security_policy(
     if req.mfa_enforced is not None:
         org.mfa_enforced = req.mfa_enforced
     if req.ip_allowlist is not None:
-        org.ip_allowlist = req.ip_allowlist
+        org.ip_allowlist = req.ip_allowlist  # type: ignore[assignment]
 
     await db.flush()
 

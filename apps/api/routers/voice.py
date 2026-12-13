@@ -209,8 +209,8 @@ def _decode_bearer_or_guest(request: Request) -> Optional[dict]:
     raw_token = None
     if auth_header and auth_header.startswith("Bearer "):
         raw_token = auth_header[7:].strip()
-    elif request.headers.get("x-guest-token"):
-        raw_token = request.headers.get("x-guest-token").strip()
+    elif guest_header := request.headers.get("x-guest-token"):
+        raw_token = guest_header.strip()
     elif request.cookies.get("access_token"):
         raw_token = request.cookies.get("access_token")
     if not raw_token:

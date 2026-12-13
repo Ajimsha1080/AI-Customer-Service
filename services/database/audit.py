@@ -190,7 +190,7 @@ async def verify_audit_log_chain(org_id: Optional[str], db: AsyncSession) -> Tup
 
         # 2. Verify HMAC cryptographic signature across all fields
         is_entry_valid = verify_entry_hash(
-            stored_hash=entry.hash,
+            stored_hash=entry.hash or "",  # a missing hash fails verification (tampered)
             prev_hash=entry.prev_hash or GENESIS_HASH,
             org_id=entry.organization_id,
             user_id=entry.user_id,
@@ -204,6 +204,6 @@ async def verify_audit_log_chain(org_id: Optional[str], db: AsyncSession) -> Tup
             logger.critical(f"AUDIT_CHAIN_INTEGRITY_BREACH: [org={org_id}, index={idx}, entry_id={entry.id}] {err}")
             return False, idx, err
 
-        expected_prev = entry.hash
+        expected_prev = entry.hash or ""
 
     return True, len(entries), None

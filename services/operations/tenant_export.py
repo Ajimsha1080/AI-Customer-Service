@@ -4,7 +4,7 @@ import json
 import zipfile
 import hashlib
 from datetime import datetime, timezone
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Sequence
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,7 +34,7 @@ async def generate_tenant_export_bundle(org_id: str, db: AsyncSession) -> Dict[s
     conv_ids = [c.id for c in conversations]
 
     # 5. Messages
-    messages = []
+    messages: Sequence[Message] = []
     if conv_ids:
         res_msgs = await db.execute(select(Message).where(Message.conversation_id.in_(conv_ids[:1000])))
         messages = res_msgs.scalars().all()
@@ -47,7 +47,7 @@ async def generate_tenant_export_bundle(org_id: str, db: AsyncSession) -> Dict[s
     res_audits = await db.execute(select(AuditLog).where(AuditLog.organization_id == org_id))
     audits = res_audits.scalars().all()
 
-    bundle = {
+    bundle: Dict[str, Any] = {
         "export_metadata": {
             "organization_id": org_id,
             "exported_at": datetime.now(timezone.utc).isoformat(),

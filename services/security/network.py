@@ -76,7 +76,7 @@ def validate_outbound_url_ssrf(url: str) -> None:
         else:
             try:
                 addr_info = socket.getaddrinfo(host, None)
-                ip_list = [sockaddr[0] for _, _, _, _, sockaddr in addr_info]
+                ip_list = [str(sockaddr[0]) for _, _, _, _, sockaddr in addr_info]
             except socket.gaierror:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,

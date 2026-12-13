@@ -49,7 +49,7 @@ def chunk_words(text: str, chunk_size: int = DEFAULT_CHUNK_SIZE, overlap: int = 
 # words in other scripts (Hindi, Arabic, ...) pass through unchanged.
 FTS_CONFIG = "english"
 # A SQL constant (not a bind parameter) so the planner matches the GIN expression index.
-_FTS_REGCONFIG = literal_column(f"'{FTS_CONFIG}'::regconfig")
+_FTS_REGCONFIG: Any = literal_column(f"'{FTS_CONFIG}'::regconfig")
 _FTS_MAX_TERMS = 32
 
 
@@ -114,7 +114,7 @@ def compute_bm25_scores(query: str, corpus: List[Dict[str, Any]], k1: float = 1.
     n_docs = len(corpus)
     avgdl = sum(doc_lens) / (n_docs or 1)
 
-    df = Counter()
+    df: Counter[str] = Counter()
     for tokens in doc_tokens:
         unique_tokens = set(tokens)
         for qt in set(query_tokens):

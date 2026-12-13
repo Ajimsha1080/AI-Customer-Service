@@ -102,6 +102,6 @@ class PrometheusMetricsMiddleware(BaseHTTPMiddleware):
             path=path,
             status_code=response.status_code,
             duration_sec=duration,
-            org_id=org_id
+            org_id=str(org_id)
         )
         return response

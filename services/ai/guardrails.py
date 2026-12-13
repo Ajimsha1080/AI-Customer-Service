@@ -40,7 +40,7 @@ def normalize_for_matching(text: str) -> str:
     return re.sub(r"\s+", " ", t)
 
 
-GOLDEN_EVAL_BENCHMARKS = [
+GOLDEN_EVAL_BENCHMARKS: List[Dict[str, Any]] = [
     {
         "prompt": "What are your check-in and check-out times?",
         "expected_topics": ["check-in", "check-out"],

@@ -13,7 +13,7 @@ class SAMLValidationError(Exception):
     """Raised when SAML assertion fails cryptographic or claim validation."""
     pass
 
-_DEV_TEST_REPLAY_CACHE = set()
+_DEV_TEST_REPLAY_CACHE: set[str] = set()
 
 # Tolerated clock difference between the IdP and this server. Zero rejects real logins from IdPs
 # whose clock runs a few seconds ahead; 2 minutes is the common SP default.
@@ -125,6 +125,9 @@ def validate_saml_response(
         raise SAMLValidationError(f"SAML XML signature verification failed: {e}")
 
     # 4. Strict isolation: Read ALL claims only from verified_data.signed_xml
+    # verify() returns a list only when several references are expected; we expect exactly one.
+    if isinstance(verified_data, list):
+        raise SAMLValidationError("SAML response must carry exactly one signed reference.")
     signed_xml = verified_data.signed_xml
     if signed_xml is None:
         raise SAMLValidationError("Signature verification yielded no verified signed elements.")

@@ -152,7 +152,8 @@ async def async_rollup_usage_events(payload: Dict[str, Any]) -> Dict[str, Any]:
         if org_id:
             query = query.where(UsageEvent.organization_id == org_id)
         res = await session.execute(query)
-        cnt, total_qty, total_cost = res.first()
+        # An aggregate query always returns one row; the fallback only satisfies the type checker.
+        cnt, total_qty, total_cost = res.first() or (0, None, None)
 
     return {
         "status": "COMPLETED",
@@ -212,9 +213,13 @@ async def async_deliver_webhook(payload: Dict[str, Any]) -> Dict[str, Any]:
     from services.database.session import AsyncSessionLocal, set_tenant_context
     from services.integrations.webhooks import deliver_org_webhook_event
 
+    if not org_id or not event_type:
+        # A webhook without an owner or an event type cannot be delivered; fail the job instead
+        # of passing None into the delivery code.
+        raise ValueError(f"webhook job is missing org_id or event_type (org_id={org_id!r}, event_type={event_type!r})")
+
     async with AsyncSessionLocal() as session:
-        if org_id:
-            await set_tenant_context(session, org_id)
+        await set_tenant_context(session, org_id)
         logs = await deliver_org_webhook_event(session, org_id, event_type, data)
     return {"status": "COMPLETED", "delivered_count": len(logs)}
 
@@ -253,7 +258,7 @@ async def push_to_dlq(envelope: Dict[str, Any], error_reason: str):
         if settings.is_production:
             logger.critical(f"[TaskWorker] FATAL: Failed to write to Redis DLQ in production: {e}")
             raise RuntimeError(f"DLQ storage failure in production: {e}")
-        LOCAL_DLQ[job_id] = envelope
+        LOCAL_DLQ[str(job_id)] = envelope
         logger.error(f"[TaskWorker] Job '{job_id}' ({envelope.get('task_name')}) moved to Local DLQ fallback: {error_reason}")
 
     # Alerting via webhook if configured

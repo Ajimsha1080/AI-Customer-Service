@@ -307,7 +307,7 @@ live_broadcaster = realtime_hub
 
 # --- 60-SECOND REAL-TIME ONE-TIME TICKET AUTHENTICATION ---
 TICKET_ACTION = "realtime_stream_auth"
-_DEV_TEST_USED_REALTIME_TICKETS = set()
+_DEV_TEST_USED_REALTIME_TICKETS: set[str] = set()
 
 def generate_realtime_ticket(user_id: str, organization_id: str, role: str) -> str:
     """Generates a 60-second HMAC-signed single-use ticket for EventSource / WebSocket auth."""

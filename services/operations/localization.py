@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 import zoneinfo
 from typing import Dict, Any, Optional
 
@@ -45,6 +45,7 @@ class HospitalityLocalizationService:
 
     def format_property_time(self, dt: datetime, tz_identifier: str = "UTC") -> str:
         """Formats datetime into property local timezone ISO string."""
+        tz: tzinfo
         try:
             tz = zoneinfo.ZoneInfo(tz_identifier)
         except Exception:

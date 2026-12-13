@@ -199,7 +199,13 @@ async def update_agent(agent_id: str, req: UpdateAgentConfigRequest, current_use
     if req.name:
         agt.name = req.name
     if req.status:
-        agt.status = req.status
+        try:
+            agt.status = AgentStatus(req.status.upper())
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid agent status '{req.status}'. Allowed: {', '.join(s.value for s in AgentStatus)}.",
+            )
     if req.description:
         agt.description = req.description
 
@@ -411,7 +417,7 @@ async def _complete_guest_turn(
         property_id=effective_prop_id,
         agent_id=agent_id,
         channel=req.channel,
-        language=req.language,
+        language=req.language or "English",
         conversation_id=conv.id
     )
     await set_tenant_context(db, effective_org_id)

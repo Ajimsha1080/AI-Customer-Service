@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Header
 from pydantic import BaseModel
 from sqlalchemy import select, func
@@ -209,7 +209,7 @@ async def get_analytics(
 
     total_cost = sum(float(ev.estimated_cost or 0.0) for ev in usage_events)
 
-    channel_counts = {}
+    channel_counts: Dict[str, int] = {}
     for c in conversations:
         ch = c.channel or "web_widget"
         channel_counts[ch] = channel_counts.get(ch, 0) + 1
@@ -225,8 +225,8 @@ async def get_analytics(
         msg_query = select(Message).where(Message.conversation_id.in_(conv_ids[:1000]))
         msg_res = await db.execute(msg_query)
         messages = msg_res.scalars().all()
-        latencies = [
-            m.metadata_json.get("latency_ms")
+        latencies: List[float] = [
+            m.metadata_json["latency_ms"]
             for m in messages
             if m.metadata_json and isinstance(m.metadata_json.get("latency_ms"), (int, float))
         ]

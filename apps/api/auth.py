@@ -1,6 +1,6 @@
 import time
 from datetime import datetime, timezone, timedelta
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List, Union
 from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
@@ -382,14 +382,20 @@ def extract_client_ip(request: Optional[Request]) -> Optional[str]:
 
     return direct_ip
 
-def is_ip_allowed(client_ip: Optional[str], allowlist_str: Optional[str]) -> bool:
-    """Validates if client IP matches an organization's configured IP allowlist."""
-    if not allowlist_str or not allowlist_str.strip():
+def is_ip_allowed(client_ip: Optional[str], allowlist: Union[str, List[str], None]) -> bool:
+    """Validates if client IP matches an organization's configured IP allowlist.
+
+    The allowlist is stored in a JSON column: the settings API writes a comma-separated string,
+    while the column default is a list, so both forms are accepted."""
+    if isinstance(allowlist, (list, tuple)):
+        entries = [str(e).strip() for e in allowlist if str(e).strip()]
+    else:
+        entries = [e.strip() for e in (allowlist or "").split(",") if e.strip()]
+    if not entries:
         return True
     if not client_ip:
         return False
 
-    entries = [e.strip() for e in allowlist_str.split(",") if e.strip()]
     try:
         c_ip = ipaddress.ip_address(client_ip.strip())
     except ValueError:
@@ -685,7 +691,7 @@ async def get_current_user(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Customer support access has expired."
             )
-        user.organization_id = target_org_id
+        user.organization_id = target_org.id
         setattr(user, "is_impersonation", True)
         if request:
             request.state.is_support_impersonation = True
