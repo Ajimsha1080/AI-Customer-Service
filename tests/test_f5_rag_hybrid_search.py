@@ -95,6 +95,9 @@ async def test_f5_chunk_size_and_overlap():
 
 @pytest.mark.asyncio
 async def test_f5_hybrid_search_bm25_and_rrf():
+    # The documents reference org_f5_a / prop_f5_a; create them here instead of relying on a
+    # later test having run first (on a fresh Postgres DB the foreign keys reject the insert).
+    await setup_f5_data()
     rag = RAGVectorService()
     org_id = "org_f5_a"
     prop_id = "prop_f5_a"

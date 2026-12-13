@@ -25,6 +25,8 @@ async def main() -> int:
     parser.add_argument("--k", type=int, default=3)
     parser.add_argument("--min-hit-rate", type=float, default=0.85)
     parser.add_argument("--min-mrr", type=float, default=0.7)
+    parser.add_argument("--min-language-hit-rate", type=float, default=0.6,
+                        help="every language in the set must reach this hit-rate on its own")
     args = parser.parse_args()
 
     dataset = load_dataset(args.dataset)
@@ -49,10 +51,18 @@ async def main() -> int:
             await session.commit()
 
     print(report.summary())
+    print(report.language_summary())
     for miss in report.misses:
-        print(f"  MISS: {miss['question']!r} expected {miss['expected']!r}, got {miss['got']}")
-    ok = report.hit_rate >= args.min_hit_rate and report.mrr >= args.min_mrr
-    print("PASS" if ok else f"FAIL (thresholds: hit-rate {args.min_hit_rate}, MRR {args.min_mrr})")
+        print(f"  MISS [{miss['language']}]: {miss['question']!r} expected {miss['expected']!r}, got {miss['got']}")
+    weak = {lang: rate for lang, rate in report.language_hit_rates().items() if rate < args.min_language_hit_rate}
+    ok = report.hit_rate >= args.min_hit_rate and report.mrr >= args.min_mrr and not weak
+    if ok:
+        print("PASS")
+    else:
+        print(f"FAIL (thresholds: hit-rate {args.min_hit_rate}, MRR {args.min_mrr}, "
+              f"per-language hit-rate {args.min_language_hit_rate})")
+        for lang, rate in sorted(weak.items()):
+            print(f"  below per-language threshold: {lang} {rate:.0%}")
     return 0 if ok else 1
 
 

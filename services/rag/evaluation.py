@@ -21,6 +21,8 @@ class RetrievalEvalReport:
     hits: int
     mrr: float
     misses: List[Dict[str, Any]] = field(default_factory=list)
+    # language -> {"total": n, "hits": n, "rr_sum": float}
+    by_language: Dict[str, Dict[str, float]] = field(default_factory=dict)
 
     @property
     def hit_rate(self) -> float:
@@ -28,6 +30,16 @@ class RetrievalEvalReport:
 
     def summary(self) -> str:
         return f"hit@{self.k}={self.hit_rate:.2%} ({self.hits}/{self.total})  MRR={self.mrr:.3f}  misses={len(self.misses)}"
+
+    def language_hit_rates(self) -> Dict[str, float]:
+        return {lang: (s["hits"] / s["total"] if s["total"] else 0.0) for lang, s in self.by_language.items()}
+
+    def language_summary(self) -> str:
+        lines = []
+        for lang, s in sorted(self.by_language.items()):
+            total = int(s["total"])
+            lines.append(f"  {lang:<10} hit@{self.k}={s['hits'] / total:.0%} ({int(s['hits'])}/{total})  MRR={s['rr_sum'] / total:.3f}")
+        return "\n".join(lines)
 
 
 def load_dataset(path: Optional[Path] = None) -> Dict[str, Any]:
@@ -50,14 +62,21 @@ async def evaluate_retrieval(
     service: RAGVectorService, dataset: Dict[str, Any], organization_id: str, property_id: str, k: int = 3
 ) -> RetrievalEvalReport:
     hits, rr_sum, misses = 0, 0.0, []
+    by_language: Dict[str, Dict[str, float]] = {}
     for case in dataset["cases"]:
+        language = case.get("language", "English")
+        stats = by_language.setdefault(language, {"total": 0, "hits": 0, "rr_sum": 0.0})
+        stats["total"] += 1
         results = await service.hybrid_search_async(case["question"], organization_id, property_id, top_k=k)
         titles = [(r.get("metadata") or {}).get("title") for r in results]
         rank = next((i + 1 for i, t in enumerate(titles) if t == case["expected_title"]), None)
         if rank:
             hits += 1
             rr_sum += 1.0 / rank
+            stats["hits"] += 1
+            stats["rr_sum"] += 1.0 / rank
         else:
-            misses.append({"question": case["question"], "expected": case["expected_title"], "got": titles})
+            misses.append({"question": case["question"], "expected": case["expected_title"], "got": titles, "language": language})
     total = len(dataset["cases"])
-    return RetrievalEvalReport(k=k, total=total, hits=hits, mrr=rr_sum / total if total else 0.0, misses=misses)
+    return RetrievalEvalReport(k=k, total=total, hits=hits, mrr=rr_sum / total if total else 0.0,
+                               misses=misses, by_language=by_language)

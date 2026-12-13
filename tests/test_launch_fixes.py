@@ -148,6 +148,10 @@ async def test_retrieval_eval_set_meets_quality_bar():
     await _seed(org_id, prop_id, [])
     service = RAGVectorService(embedder=LocalHashedEmbeddingProvider())
     dataset = load_dataset()
+    # Hashed embeddings only match shared words, so they cannot retrieve English documents for
+    # Hindi/Tamil/... questions. The cross-lingual cases are gated with the real multilingual
+    # model by scripts/eval_retrieval.py in CI; this unit test covers the English set.
+    dataset = {**dataset, "cases": [c for c in dataset["cases"] if c.get("language", "English") == "English"]}
     await ingest_dataset(service, dataset, org_id, prop_id)
     report = await evaluate_retrieval(service, dataset, org_id, prop_id, k=3)
     assert report.hit_rate >= 0.85, report.misses

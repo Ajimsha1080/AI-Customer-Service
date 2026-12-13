@@ -181,6 +181,20 @@ jobs:
           JWT_REFRESH_SECRET_KEY: "ci-refresh-secret-key-testing-purposes-only-32bytes"
         run: pytest tests/ -v
 
+      # Retrieval quality gate with the real multilingual embedding model (the unit tests use
+      # hashed embeddings). Fails if overall hit-rate/MRR or any single language drops below
+      # its threshold (see scripts/eval_retrieval.py and data/rag_eval/hotel_eval.json).
+      - name: Retrieval Quality Gate (English + Indian languages)
+        env:
+          ENVIRONMENT: "testing"
+          EMBEDDING_PROVIDER: "sentence_transformers"
+          DATABASE_URL: "postgresql+asyncpg://app_user:test_app_pw@localhost:5432/test_hospitality_agent_cloud"
+          REDIS_URL: "redis://localhost:6379/0"
+          SECRET_KEY: "ci-secret-key-for-testing-purposes-only-32bytes"
+          JWT_SECRET_KEY: "ci-secret-key-for-testing-purposes-only-32bytes"
+          JWT_REFRESH_SECRET_KEY: "ci-refresh-secret-key-testing-purposes-only-32bytes"
+        run: python -m scripts.eval_retrieval --k 3
+
       - name: Disaster Recovery & Database Restore Drill
         env:
           PGPASSWORD: postgres
