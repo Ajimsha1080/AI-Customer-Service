@@ -19,7 +19,7 @@ spec:
             pathType: {{ .pathType }}
             backend:
               service:
-                name: {{ if eq .port 8000 }}{{ $.Release.Name }}-api{{ else }}{{ $.Release.Name }}-web{{ end }}
+                name: {{ if eq (int .port) 8000 }}{{ $.Release.Name }}-api{{ else }}{{ $.Release.Name }}-web{{ end }}
                 port:
                   number: {{ .port }}
           {{- end }}

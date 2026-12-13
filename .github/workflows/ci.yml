@@ -81,6 +81,15 @@ jobs:
         # Settings and the grandfathered-module ratchet live in mypy.ini.
         run: mypy apps services
 
+      # Renders the chart and checks every manifest against the Kubernetes schemas. Template
+      # errors (such as the ingress port comparison) otherwise only surface at deploy time.
+      - name: Render and validate Helm chart
+        run: |
+          docker run --rm -v "$PWD/infra/helm:/apps" -w /apps alpine/helm:3.16.4 \
+            template release ./hospitality-agent --set image.tag=ci-validate > /tmp/rendered.yaml
+          docker run --rm -v /tmp:/data ghcr.io/yannh/kubeconform:v0.6.7 \
+            -strict -summary -ignore-missing-schemas /data/rendered.yaml
+
       - name: Set up Node.js 20
         uses: actions/setup-node@v4
         with:
@@ -325,6 +334,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The browser bundle gets the API address at build time (NEXT_PUBLIC_API_URL). Without it
+      # the live site would call http://localhost:8000 on each visitor's own machine.
+      # Set it under Settings -> Secrets and variables -> Actions -> Variables (PUBLIC_API_URL).
+      - name: Require public API URL for the web build
+        if: matrix.component == 'web'
+        env:
+          PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
+        run: |
+          case "$PUBLIC_API_URL" in
+            https://*) echo "Web build will call $PUBLIC_API_URL" ;;
+            *) echo "::error::Repository variable PUBLIC_API_URL must be set to the public https API URL (e.g. https://api.example.com)"; exit 1 ;;
+          esac
+
       # Build locally first so a vulnerable image is never pushed.
       - name: Build image
         uses: docker/build-push-action@v5
@@ -334,6 +356,8 @@ jobs:
           load: true
           push: false
           tags: ${{ env.IMAGE }}:${{ github.sha }}
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ vars.PUBLIC_API_URL }}
 
       - name: Trivy scan (blocks on fixable CRITICAL/HIGH)
         uses: aquasecurity/trivy-action@master

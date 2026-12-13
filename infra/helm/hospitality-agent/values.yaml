@@ -35,7 +35,28 @@ worker:
 webImage:
   repository: ghcr.io/ajimsha1080/ai-customer-service-web
   pullPolicy: IfNotPresent
+  # Defaults to image.tag (CI builds both images from the same commit).
   tag: ""
+
+web:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  # The image runs as the "nextjs" user (uid/gid 1001) created in Dockerfile.web.
+  securityContext:
+    runAsUser: 1001
+    runAsGroup: 1001
+    runAsNonRoot: true
+    allowPrivilegeEscalation: false
+    # Next.js writes its image/data cache under .next/cache at runtime.
+    readOnlyRootFilesystem: false
+  podDisruptionBudget:
+    minAvailable: 1
 
 imagePullSecrets: []
 nameOverride: ""
