@@ -26,8 +26,12 @@ async def test_h12_tts_rejects_unauthenticated_and_untrusted_header(db_session):
         assert res2.status_code == 401
 
 @pytest.mark.asyncio
-async def test_h12_tts_authenticates_guest_token_and_meters_usage(db_session):
+async def test_h12_tts_authenticates_guest_token_and_meters_usage(db_session, monkeypatch):
     """H12: TTS accepts signed guest token and meters per-tenant character usage in Redis."""
+    import apps.api.routers.voice as voice_router
+    monkeypatch.setenv("SARVAM_API_KEY", "")
+    monkeypatch.setattr(voice_router.settings, "SARVAM_API_KEY", "", raising=False)
+    monkeypatch.setattr(voice_router, "_gtts_sync", lambda text, lang: "ZmFrZS1tcDM=")
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         org_id = str(uuid.uuid4())

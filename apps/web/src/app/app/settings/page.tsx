@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Settings, Save, Shield, Phone, Sparkles, Building2, UserCheck, Key, Users, MessageSquare, ChevronRight, UserPlus, Trash2, Loader2, Check } from 'lucide-react';
 import { authFetch, getCurrentSession } from '@/lib/api';
+import { MfaCard } from '@/components/settings/mfa-card';
 
 export default function AppSettingsPage() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -110,7 +111,7 @@ export default function AppSettingsPage() {
       {/* Header */}
       <div className="border-b border-zinc-200 pb-6">
         <h1 className="yc-page-title">Settings</h1>
-        <p className="yc-page-subtitle">Your workspace details, team members and invitations.</p>
+        <p className="yc-page-subtitle">Your workspace details, team members, invitations and account security.</p>
       </div>
 
       {loading ? (
@@ -233,6 +234,9 @@ export default function AppSettingsPage() {
               </div>
             )}
           </div>
+
+          {/* 3. Account security */}
+          <MfaCard />
         </div>
       )}
     </div>

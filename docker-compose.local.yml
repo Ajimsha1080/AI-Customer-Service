@@ -1,0 +1,38 @@
+# Local override: runs this stack next to other projects on the same machine.
+#   docker compose -p hospitality -f docker-compose.yml -f docker-compose.local.yml up -d --build
+# Web: http://localhost:3001   API: http://localhost:8000/docs
+# Postgres and Redis are not published to the host (ports 5432/6379 are often taken);
+# the API and worker reach them on the internal Docker network.
+services:
+  postgres:
+    ports: !reset []
+
+  redis:
+    ports: !reset []
+
+  migrate:
+    env_file: .env
+    environment:
+      - ENVIRONMENT=development
+
+  api:
+    env_file: .env
+    environment:
+      - ENVIRONMENT=development
+      - FRONTEND_BASE_URL=http://localhost:3001
+      - WEB_CONCURRENCY=2
+
+  worker:
+    env_file: .env
+    environment:
+      - ENVIRONMENT=development
+
+  web:
+    build:
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports: !override
+      - "3001:3000"
+    environment:
+      # Server-side calls from the Next.js middleware go over the Docker network.
+      - INTERNAL_API_URL=http://api:8000

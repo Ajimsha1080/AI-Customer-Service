@@ -1,4 +1,5 @@
 import json
+import html
 import uuid
 import re
 import logging
@@ -117,6 +118,35 @@ DEFAULT_POLICIES = {
 
 from contextlib import asynccontextmanager
 
+_STAFF_ROLES = {"staff", "admin", "owner", "manager", "super_admin"}
+
+
+def _booking_ownership_error(args: Dict[str, Any], reservation: Any) -> Optional[str]:
+    """Guests may only change a booking when they also give the email it was made with.
+    Staff and admins (role set server-side by execute_tool) are trusted."""
+    if str(args.get("_actor_role") or "guest").lower() in _STAFF_ROLES:
+        return None
+    given = str(args.get("customer_email") or "").strip().lower()
+    stored = str(getattr(reservation, "customer_email", "") or "").strip().lower()
+    if not given:
+        return "To change a booking, please give the email address the booking was made with."
+    if not stored or given != stored:
+        # Same message as "not found" so booking references cannot be probed.
+        return f"Reservation '{args.get('booking_id')}' not found for that email address."
+    return None
+
+
+async def _property_currency(session: AsyncSession, organization_id: str, property_id: str) -> str:
+    """The property's configured currency (falls back to USD)."""
+    try:
+        res = await session.execute(
+            select(Property.currency).where(Property.id == property_id, Property.organization_id == organization_id)
+        )
+        return (res.scalar_one_or_none() or "USD").upper()
+    except Exception:
+        return "USD"
+
+
 class HospitalityToolRegistry:
     def __init__(self, db_session: Optional[AsyncSession] = None, rag_pipeline=None):
         self.db_session = db_session
@@ -165,11 +195,13 @@ class HospitalityToolRegistry:
                         "type": "object",
                         "properties": {
                             "customer_name": {"type": "string", "description": "Full name of the guest"},
-                            "check_in": {"type": "string", "description": "Check-in date"},
-                            "check_out": {"type": "string", "description": "Check-out date"},
-                            "room_type": {"type": "string", "description": "Desired room type"}
+                            "customer_email": {"type": "string", "description": "Guest email address for the confirmation (ask the guest for it)"},
+                            "check_in": {"type": "string", "description": "Check-in date, YYYY-MM-DD"},
+                            "check_out": {"type": "string", "description": "Check-out date, YYYY-MM-DD"},
+                            "room_type": {"type": "string", "description": "Desired room type"},
+                            "guest_count": {"type": "integer", "description": "Number of guests"}
                         },
-                        "required": ["customer_name", "check_in", "check_out"]
+                        "required": ["customer_name", "customer_email", "check_in", "check_out"]
                     }
                 }
             },
@@ -251,6 +283,38 @@ class HospitalityToolRegistry:
                             "query": {"type": "string", "description": "Knowledge search query"}
                         },
                         "required": ["query"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "modify_booking",
+                    "description": "Change the dates of an existing reservation. The guest must give the booking reference and the email used for the booking.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "booking_id": {"type": "string", "description": "Booking reference, e.g. RES-1A2B3C"},
+                            "customer_email": {"type": "string", "description": "Email address the booking was made with"},
+                            "check_in": {"type": "string", "description": "New check-in date, YYYY-MM-DD"},
+                            "check_out": {"type": "string", "description": "New check-out date, YYYY-MM-DD"}
+                        },
+                        "required": ["booking_id", "customer_email", "check_in", "check_out"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "cancel_booking",
+                    "description": "Cancel an existing reservation. The guest must give the booking reference and the email used for the booking.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "booking_id": {"type": "string", "description": "Booking reference, e.g. RES-1A2B3C"},
+                            "customer_email": {"type": "string", "description": "Email address the booking was made with"}
+                        },
+                        "required": ["booking_id", "customer_email"]
                     }
                 }
             }
@@ -404,6 +468,10 @@ class HospitalityToolRegistry:
                         "error": "I don't have access to that information. You may only view your own resident record."
                     }
                 tool_args["resident_id"] = requesting_user_id
+
+        # The caller's role is set here, never taken from model- or client-supplied arguments.
+        tool_args = {k: v for k, v in tool_args.items() if not str(k).startswith("_")}
+        tool_args["_actor_role"] = user_role
 
         handler = getattr(self, f"tool_{normalized_name}", None) or getattr(self, f"tool_{tool_name}", None)
         if not handler:
@@ -751,6 +819,7 @@ class HospitalityToolRegistry:
             return {
                 "check_in": check_in_str,
                 "check_out": check_out_str,
+                "currency": await _property_currency(session, organization_id, property_id),
                 "available_rooms": available_list,
                 "total_available": len(available_list),
                 "status": "AVAILABLE" if available_list else "NO_VACANCY"
@@ -772,7 +841,7 @@ class HospitalityToolRegistry:
                 return {
                     "room_type": r.room_type,
                     "price_per_night": r.price_per_night,
-                    "currency": "USD"
+                    "currency": await _property_currency(session, organization_id, property_id)
                 }
             return {"status": "NOT_FOUND"}
 
@@ -897,12 +966,18 @@ class HospitalityToolRegistry:
                     session.add(res)
                     await session.commit()
 
+                    currency = await _property_currency(session, organization_id, property_id)
                     try:
                         email_service = EmailDeliveryService()
                         await email_service.send_transactional_email(
                             to_email=customer_email,
                             subject=f"Booking Confirmation - {booking_id}",
-                            html_content=f"<h2>Booking Confirmed</h2><p>Dear {customer_name}, your booking {booking_id} for room {assigned_room.room_number} ({assigned_room.room_type}) from {check_in_str} to {check_out_str} is confirmed.</p><p>Total: ${total_amount:.2f}</p>"
+                            html_content=(
+                                f"<h2>Booking Confirmed</h2><p>Dear {html.escape(str(customer_name))}, your booking {html.escape(booking_id)} "
+                                f"for room {html.escape(str(assigned_room.room_number))} ({html.escape(str(assigned_room.room_type))}) "
+                                f"from {html.escape(check_in_str)} to {html.escape(check_out_str)} is confirmed.</p>"
+                                f"<p>Total: {html.escape(currency)} {total_amount:,.2f}</p>"
+                            )
                         )
                     except Exception as e:
                         logger.warning(f"Failed to dispatch booking confirmation email: {e}")
@@ -918,6 +993,7 @@ class HospitalityToolRegistry:
                         "price_per_night": price_per_night,
                         "total_amount": total_amount,
                         "total_price": total_amount,
+                        "currency": currency,
                         "check_in": res.check_in,
                         "check_out": res.check_out,
                         "status": "CONFIRMED"
@@ -941,6 +1017,9 @@ class HospitalityToolRegistry:
             res_item = res.scalar_one_or_none()
             if not res_item:
                 return {"success": False, "error": f"Reservation '{booking_id}' not found"}
+            ownership_error = _booking_ownership_error(args, res_item)
+            if ownership_error:
+                return {"success": False, "error": ownership_error}
             if res_item.status == "CANCELLED":
                 return {"success": False, "error": f"Reservation '{booking_id}' has already been cancelled"}
 
@@ -954,6 +1033,24 @@ class HospitalityToolRegistry:
                     return {"success": False, "error": "check_out must be strictly after check_in"}
             except ValueError:
                 return {"success": False, "error": "Invalid date format"}
+
+            if d_in < date.today():
+                return {"success": False, "error": "check_in date cannot be in the past"}
+            new_check_in, new_check_out = d_in.isoformat(), d_out.isoformat()
+
+            # The room must be free for the new dates (ignoring this reservation itself).
+            if res_item.room_id:
+                clash_stmt = select(Reservation.id).where(
+                    Reservation.organization_id == organization_id,
+                    Reservation.property_id == property_id,
+                    Reservation.room_id == res_item.room_id,
+                    Reservation.id != res_item.id,
+                    Reservation.status.in_(["CONFIRMED", "MODIFIED"]),
+                    Reservation.check_in < new_check_out,
+                    Reservation.check_out > new_check_in,
+                )
+                if (await session.execute(clash_stmt)).first() is not None:
+                    return {"success": False, "status": "NO_VACANCY", "error": "The room is not available for the new dates. Please choose different dates."}
 
             num_nights = (d_out - d_in).days
             room_stmt = select(Room).where(
@@ -993,6 +1090,9 @@ class HospitalityToolRegistry:
             res_item = res.scalar_one_or_none()
             if not res_item:
                 return {"success": False, "error": f"Reservation '{booking_id}' not found"}
+            ownership_error = _booking_ownership_error(args, res_item)
+            if ownership_error:
+                return {"success": False, "error": ownership_error}
             if res_item.status == "CANCELLED":
                 return {"success": False, "error": f"Reservation '{booking_id}' is already cancelled"}
 

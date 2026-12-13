@@ -18,8 +18,10 @@ logger = logging.getLogger("hospitality_agent_cloud.rag.vector_store")
 # Upper bound on chunks loaded into memory for BM25 keyword scoring per query.
 BM25_MAX_CANDIDATE_CHUNKS = int(os.getenv("RAG_BM25_MAX_CHUNKS", "5000"))
 
-DEFAULT_CHUNK_SIZE = 500
-DEFAULT_CHUNK_OVERLAP = 50
+# ~180 words stays inside the embedding model's input window (longer chunks are silently
+# truncated by the model, so their tail would never be searchable).
+DEFAULT_CHUNK_SIZE = int(os.getenv("RAG_CHUNK_WORDS", "180"))
+DEFAULT_CHUNK_OVERLAP = int(os.getenv("RAG_CHUNK_OVERLAP_WORDS", "30"))
 
 
 def _is_production() -> bool:
@@ -211,7 +213,7 @@ class PostgresPgVectorStore(VectorStoreInterface):
 
     @property
     def _model_name(self) -> str:
-        return getattr(self.embedder, "model_name", "all-MiniLM-L6-v2")
+        return getattr(self.embedder, "model_name", "unknown")
 
     async def _get_session(self, organization_id: Optional[str] = None) -> Tuple[AsyncSession, bool]:
         if self.db_session:
@@ -391,7 +393,8 @@ class PostgresPgVectorStore(VectorStoreInterface):
     async def similarity_search(self, query: str, organization_id: str, property_id: str, agent_id: Optional[str] = None, top_k: int = 5) -> List[Dict[str, Any]]:
         if not query or not query.strip() or not organization_id:
             return []
-        query_vec = await self.embedder.embed_text_async(query)
+        embed_query = getattr(self.embedder, "embed_query_async", None) or self.embedder.embed_text_async
+        query_vec = await embed_query(query)
         session, is_local_session = await self._get_session(organization_id)
         try:
             if _is_postgres_session(session):

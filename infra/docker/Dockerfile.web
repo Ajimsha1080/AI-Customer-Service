@@ -1,22 +1,26 @@
 # Multi-stage non-root production Dockerfile for Next.js Web Frontend
 # Stage 1: Install dependencies
-FROM node:20-alpine@sha256:cb31057864fbb1b9c97b5d12fcfe9b674b88d3f77341857900b991873919e9fa AS deps
+FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS deps
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
 COPY apps/web/package*.json ./
 RUN npm ci --prefer-offline --no-audit
 
 # Stage 2: Build Next.js application
-FROM node:20-alpine@sha256:cb31057864fbb1b9c97b5d12fcfe9b674b88d3f77341857900b991873919e9fa AS builder
+FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY apps/web ./
+# NEXT_PUBLIC_* values are inlined into the browser bundle at build time, so the API URL the
+# browser should call must be given here (a runtime environment variable is too late).
+ARG NEXT_PUBLIC_API_URL=http://localhost:8000
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 RUN npm run build
 
 # Stage 3: Minimal runner image
-FROM node:20-alpine@sha256:cb31057864fbb1b9c97b5d12fcfe9b674b88d3f77341857900b991873919e9fa AS runner
+FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production

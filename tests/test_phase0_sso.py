@@ -103,8 +103,8 @@ async def test_saml_regression_forged_unsigned_expired_replayed_wrong_audience()
         "saml_response": unsigned_assertion,
         "relay_state": relay_state
     })
-    assert res_unsigned.status_code == 401
-    assert "verification failed" in res_unsigned.json()["detail"].lower()
+    assert res_unsigned.status_code == 401, res_unsigned.text
+    assert "verification failed" in res_unsigned.json()["detail"].lower(), res_unsigned.text
 
     # TEST B: Forged Assertion (signed with attacker key) -> MUST RETURN 401
     forged_assertion = create_signed_saml_response(

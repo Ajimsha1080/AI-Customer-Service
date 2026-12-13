@@ -21,15 +21,18 @@ export function getAuthHeaders(method: string = 'GET'): HeadersInit {
 }
 
 let isRefreshing = false;
-let refreshSubscribers: (() => void)[] = [];
+// Requests that got a 401 while a refresh was already running. Each is told whether the
+// refresh worked, so none of them waits forever when it fails.
+let refreshSubscribers: ((refreshed: boolean) => void)[] = [];
 
-function subscribeTokenRefresh(cb: () => void) {
+function subscribeTokenRefresh(cb: (refreshed: boolean) => void) {
   refreshSubscribers.push(cb);
 }
 
-function onRefreshed() {
-  refreshSubscribers.forEach(cb => cb());
+function notifyRefreshSubscribers(refreshed: boolean) {
+  const subscribers = refreshSubscribers;
   refreshSubscribers = [];
+  subscribers.forEach(cb => cb(refreshed));
 }
 
 export async function authFetch(url: string, init?: RequestInit): Promise<Response> {
@@ -54,6 +57,7 @@ export async function authFetch(url: string, init?: RequestInit): Promise<Respon
   if (response.status === 401 && typeof window !== 'undefined' && !url.includes('/auth/login') && !url.includes('/auth/refresh')) {
     if (!isRefreshing) {
       isRefreshing = true;
+      let refreshed = false;
       try {
         const csrfToken = getCsrfToken();
         const refreshRes = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
@@ -66,7 +70,7 @@ export async function authFetch(url: string, init?: RequestInit): Promise<Respon
         });
 
         if (refreshRes.ok) {
-          onRefreshed();
+          refreshed = true;
           // Replay original request with rotated cookies
           return fetch(requestUrl, {
             ...init,
@@ -82,21 +86,27 @@ export async function authFetch(url: string, init?: RequestInit): Promise<Respon
           }
         }
       } catch {
-        // ignore network error
+        // network error: treated as a failed refresh below
       } finally {
         isRefreshing = false;
+        notifyRefreshSubscribers(refreshed);
       }
     } else {
-      return new Promise((resolve) => {
-        subscribeTokenRefresh(() => {
-          resolve(fetch(requestUrl, {
+      return new Promise((resolve, reject) => {
+        subscribeTokenRefresh((refreshed) => {
+          if (!refreshed) {
+            // Hand back the original 401 so the caller can show its error state.
+            resolve(response);
+            return;
+          }
+          fetch(requestUrl, {
             ...init,
             credentials: 'include',
             headers: {
               ...headers,
               ...(getCsrfToken() ? { 'X-CSRF-Token': getCsrfToken()! } : {})
             },
-          }));
+          }).then(resolve, reject);
         });
       });
     }

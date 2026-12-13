@@ -2,60 +2,84 @@
 import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ArrowRight, Loader2 } from 'lucide-react';
+import { ArrowRight, Loader2, Sparkles } from 'lucide-react';
 import { API_BASE } from '@/lib/api';
 import { AuthShell, Divider, Field, FormAlert, GoogleButton, SubmitButton, startGoogleSignIn } from '@/components/auth/auth-shell';
+import { MfaStep, isMfaChallenge, postLoginTarget, safeRedirectPath, type MfaChallenge } from '@/components/auth/mfa-step';
+
+// One-click demo sign-in. Shown only when both values are set at build time, so production
+// builds (which leave them unset) keep the normal sign-in form only.
+const DEMO_EMAIL = process.env.NEXT_PUBLIC_DEMO_EMAIL || '';
+const DEMO_PASSWORD = process.env.NEXT_PUBLIC_DEMO_PASSWORD || '';
 
 function LoginForm() {
   const searchParams = useSearchParams();
-  // Only same-site paths: blocks open redirects like ?redirect=//evil.example or /\evil.example
-  const requested = searchParams.get('redirect') || '';
-  const redirectPath = /^\/(?![\/\\])[^\s]*$/.test(requested) && !requested.startsWith('/login') ? requested : '/app/dashboard';
+  const redirectPath = safeRedirectPath(searchParams.get('redirect'));
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mfa, setMfa] = useState<MfaChallenge | null>(null);
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
+  // Full navigation so the route guard sees the new session cookie (a client-side push can
+  // reuse a cached pre-login redirect and bounce the user back to /login).
+  const finishSignIn = (user: { role?: string }) => window.location.assign(postLoginTarget(user.role, redirectPath));
+
+  const signIn = async (loginEmail: string, loginPassword: string, setBusy: (v: boolean) => void) => {
+    setBusy(true);
     setError(null);
     try {
       const res = await fetch(`${API_BASE}/api/v1/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || 'Incorrect email or password.');
 
-      const role = data.user?.role;
-      const target =
-        role === 'SUPER_ADMIN'
-          ? redirectPath.startsWith('/platform') ? redirectPath : '/platform/dashboard'
-          : redirectPath.startsWith('/platform') ? '/app/dashboard' : redirectPath;
-      // Full navigation so the route guard sees the new session cookie (a client-side push can
-      // reuse a cached pre-login redirect and bounce the user back to /login).
-      window.location.assign(target);
+      if (isMfaChallenge(data)) {
+        setMfa(data);
+        setBusy(false);
+        return;
+      }
+      finishSignIn(data.user || {});
     } catch (err: any) {
       setError(err.message || 'Sign-in failed. Please try again.');
-      setLoading(false);
+      setBusy(false);
     }
+  };
+
+  const handleLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    signIn(email, password, setLoading);
   };
 
   const handleGoogle = async () => {
     setGoogleLoading(true);
     setError(null);
     try {
+      sessionStorage.setItem('post_login_redirect', redirectPath);
       await startGoogleSignIn(API_BASE);
     } catch (err: any) {
       setError(err.message);
       setGoogleLoading(false);
     }
   };
+
+  if (mfa) {
+    return (
+      <AuthShell
+        title={mfa.mfa_enrollment_required ? 'Set up two-factor authentication' : 'Two-factor authentication'}
+        subtitle={mfa.mfa_enrollment_required ? 'One more step to secure your account.' : 'Confirm it\'s you to finish signing in.'}
+      >
+        <MfaStep challenge={mfa} onSignedIn={finishSignIn} onCancel={() => { setMfa(null); setPassword(''); }} />
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell
@@ -64,6 +88,20 @@ function LoginForm() {
       footer={<>By continuing you agree to our <Link href="/terms" className="underline underline-offset-2">Terms</Link> and <Link href="/privacy" className="underline underline-offset-2">Privacy Policy</Link>.</>}
     >
       {error && <FormAlert>{error}</FormAlert>}
+      {DEMO_EMAIL && DEMO_PASSWORD && (
+        <>
+          <button
+            type="button"
+            onClick={() => signIn(DEMO_EMAIL, DEMO_PASSWORD, setDemoLoading)}
+            disabled={demoLoading || loading}
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-zinc-950 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-60"
+          >
+            {demoLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+            {demoLoading ? 'Opening demo…' : 'Enter demo — no sign-in needed'}
+          </button>
+          <Divider label="or sign in" />
+        </>
+      )}
       <GoogleButton loading={googleLoading} onClick={handleGoogle} label="Continue with Google" />
       <Divider label="or with email" />
       <form onSubmit={handleLogin} className="space-y-4">

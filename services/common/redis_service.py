@@ -1,6 +1,7 @@
 import logging
 import asyncio
 import uuid
+import weakref
 from contextlib import asynccontextmanager
 from typing import Optional
 from apps.api.config import settings
@@ -8,7 +9,10 @@ from apps.api.config import settings
 logger = logging.getLogger("hospitality_agent_cloud.redis")
 
 _redis_client = None
-_redis_clients_by_loop = {}
+# Async clients are bound to the event loop that created them. Cache one per loop, keyed by the
+# loop object (weakly, so a closed loop's client is dropped and an id() reused by a new loop can
+# never hand back a client bound to a dead loop).
+_redis_clients_by_loop: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 _redis_client_sync = None
 _fake_server = None
 
@@ -46,17 +50,10 @@ async def get_redis_client():
     - Development / Testing: Connects to real Redis if reachable; falls back to fakeredis for zero-mock in-memory tests.
     """
     global _redis_client, _redis_clients_by_loop
-    try:
-        loop_id = id(asyncio.get_running_loop())
-    except RuntimeError:
-        loop_id = 0
-
-    if settings.ENVIRONMENT == "testing":
-        cached = _redis_clients_by_loop.get(loop_id)
-        if cached is not None:
-            return cached
-    elif _redis_client is not None:
-        return _redis_client
+    loop = asyncio.get_running_loop()
+    cached = _redis_clients_by_loop.get(loop)
+    if cached is not None:
+        return cached
 
     import redis.asyncio as aioredis
     url, kwargs = get_redis_connection_params()
@@ -80,7 +77,7 @@ async def get_redis_client():
 
             await client.ping()
             _redis_client = client
-            _redis_clients_by_loop[loop_id] = client
+            _redis_clients_by_loop[loop] = client
             return client
         except Exception as e:
             logger.critical(f"FATAL: Redis is unreachable in production environment: {e}")
@@ -90,13 +87,13 @@ async def get_redis_client():
             client = aioredis.from_url(url, socket_connect_timeout=0.3, **kwargs)
             await client.ping()
             _redis_client = client
-            _redis_clients_by_loop[loop_id] = client
+            _redis_clients_by_loop[loop] = client
             return client
         except Exception:
             import fakeredis.aioredis
             client = fakeredis.aioredis.FakeRedis(server=_get_fake_server(), decode_responses=True)
             _redis_client = client
-            _redis_clients_by_loop[loop_id] = client
+            _redis_clients_by_loop[loop] = client
             return client
 
 def get_redis_client_sync():

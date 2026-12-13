@@ -1,0 +1,21 @@
+# Secrets never go into images (pass them at runtime instead)
+.env
+.env.*
+!.env.example
+
+# Local build output and dependencies (Windows binaries break the Linux build)
+**/node_modules
+apps/web/.next
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+
+# Local data, databases and VCS
+.git
+data/backups
+data/restores
+storage/uploads
+*.db
+*.db-shm
+*.db-wal

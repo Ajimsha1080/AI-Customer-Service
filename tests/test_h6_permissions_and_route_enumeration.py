@@ -15,6 +15,9 @@ from apps.api.auth import (
     security_scheme,
     PERMISSION_CATALOGUE
 )
+from apps.api.routers.scim import get_scim_org
+from apps.api.routers.email_webhooks import verify_email_webhook_auth
+from apps.api.routers.health import verify_internal_metrics_access
 from services.database.session import set_tenant_context
 from services.database.models import User, Organization, Property, Agent, Conversation, ConversationStatus, UserRole
 
@@ -54,7 +57,32 @@ PUBLIC_ROUTE_ALLOWLIST = {
     "/api/v1/email/bounce",
     "/api/v1/email/complaint",
     "/api/v1/sso/saml/callback",
-    "/api/v1/sso/oidc/callback"
+    "/api/v1/sso/oidc/callback",
+    # Probes, status page and security contact: public by design.
+    "/health/live",
+    "/health/startup",
+    "/health/ready",
+    "/ready",
+    "/status",
+    "/status/incidents",
+    "/.well-known/security.txt",
+    # Sign-in steps authorised by their own token (invitation, refresh cookie, signed MFA ticket).
+    "/api/v1/auth/accept-invitation",
+    "/api/v1/auth/logout",
+    "/api/v1/auth/resend-verification",
+    "/api/v1/auth/mfa/verify",
+    "/api/v1/auth/mfa/enroll/setup",
+    "/api/v1/auth/mfa/enroll/complete",
+    # Enterprise SSO: the identity provider's signed assertion is the credential.
+    "/api/v1/auth/sso/{org_id}/login",
+    "/api/v1/auth/sso/saml/callback",
+    "/api/v1/auth/sso/oidc/callback",
+    # Stripe webhook: rejected without a valid Stripe-Signature.
+    "/api/v1/billing/webhook",
+    # SSE stream: checks a Super Admin ticket, cookie or bearer token inside the handler.
+    "/api/v1/platform/events",
+    # Static UI strings for the public guest widget.
+    "/api/v1/platform/localization/ui-strings",
 }
 
 def _has_auth_dependency(dependant) -> bool:
@@ -62,7 +90,11 @@ def _has_auth_dependency(dependant) -> bool:
         get_current_user,
         get_super_admin_user,
         get_current_org_user,
-        security_scheme
+        security_scheme,
+        # Machine-to-machine credentials: SCIM bearer token, signed email webhooks, metrics key.
+        get_scim_org,
+        verify_email_webhook_auth,
+        verify_internal_metrics_access,
     }
     # Check current call
     call = getattr(dependant, "call", None)
@@ -75,21 +107,34 @@ def _has_auth_dependency(dependant) -> bool:
             return True
     return False
 
+def _iter_api_routes(routes):
+    """Yields (path, methods, dependant) for every API route. Newer FastAPI wraps each
+    include_router() in an _IncludedRouter, so app.routes alone holds no APIRoute objects."""
+    for route in routes:
+        if isinstance(route, APIRoute):
+            yield route.path, route.methods, route.dependant
+        elif hasattr(route, "effective_route_contexts"):
+            for ctx in route.effective_route_contexts():
+                if isinstance(ctx.original_route, APIRoute):
+                    yield ctx.path, ctx.methods, ctx.dependant
+
 def test_h6_route_enumeration_asserts_auth():
     """
     H6: Enumerate all routes and assert each has an auth dependency unless explicitly allowlisted.
     """
     missing_auth = []
-    for route in app.routes:
-        if isinstance(route, APIRoute):
-            path = route.path
-            # Check if path is allowlisted
-            if path in PUBLIC_ROUTE_ALLOWLIST or any(path.startswith(prefix) for prefix in ("/static", "/favicon", "/widget")):
-                continue
+    checked = 0
+    for path, methods, dependant in _iter_api_routes(app.routes):
+        checked += 1
+        # Check if path is allowlisted
+        if path in PUBLIC_ROUTE_ALLOWLIST or any(path.startswith(prefix) for prefix in ("/static", "/favicon", "/widget")):
+            continue
 
-            if not _has_auth_dependency(route.dependant):
-                missing_auth.append(f"{route.methods} {path}")
+        if not _has_auth_dependency(dependant):
+            missing_auth.append(f"{methods} {path}")
 
+    # Guard against the enumeration silently seeing nothing (as happens if routers are wrapped).
+    assert checked > 100, f"Route enumeration only found {checked} API routes"
     assert not missing_auth, f"Routes missing authentication dependencies: {missing_auth}"
 
 @pytest.mark.asyncio

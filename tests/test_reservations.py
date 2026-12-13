@@ -70,11 +70,21 @@ async def test_reservation_lifecycle_and_db_persistence():
         assert db_res.customer_name == "Test Guest Resident"
         assert db_res.status == "CONFIRMED"
 
-    # 2. Modify booking
+    # 2. Modify booking: guests must prove ownership with the booking email
+    no_email = await registry.execute_tool(
+        tool_name="modify_booking",
+        tool_args={"booking_id": booking_id, "check_in": d3, "check_out": d4},
+        organization_id=org_id,
+        property_id=prop_id,
+        enabled_tools=enabled_tools
+    )
+    assert no_email["success"] is False
+
     mod_res = await registry.execute_tool(
         tool_name="modify_booking",
         tool_args={
             "booking_id": booking_id,
+            "customer_email": "testguest@residence.com",
             "check_in": d3,
             "check_out": d4
         },
@@ -99,7 +109,7 @@ async def test_reservation_lifecycle_and_db_persistence():
     # 3. Cancel booking
     cancel_res = await registry.execute_tool(
         tool_name="cancel_booking",
-        tool_args={"booking_id": booking_id},
+        tool_args={"booking_id": booking_id, "customer_email": "testguest@residence.com"},
         organization_id=org_id,
         property_id=prop_id,
         enabled_tools=enabled_tools

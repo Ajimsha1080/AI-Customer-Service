@@ -1,7 +1,10 @@
+import os
 import re
 import uuid
 from typing import List, Dict, Any, Optional
-from services.rag.vector_store import VectorStoreInterface, PostgresPgVectorStore, chunk_words
+from services.rag.vector_store import (
+    VectorStoreInterface, PostgresPgVectorStore, chunk_words, DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_OVERLAP
+)
 
 NO_CONTEXT_MESSAGE = "No specific property document context found."
 
@@ -30,9 +33,19 @@ class RAGPipeline:
     def __init__(self, vector_store: Optional[VectorStoreInterface] = None):
         self.vector_store = vector_store or PostgresPgVectorStore()
 
-    def chunk_text(self, text: str, chunk_size: int = 500, overlap: int = 50) -> List[str]:
+    def chunk_text(self, text: str, chunk_size: int = DEFAULT_CHUNK_SIZE, overlap: int = DEFAULT_CHUNK_OVERLAP) -> List[str]:
         """Splits raw document text into clean overlapping chunks."""
         return chunk_words(text, chunk_size=chunk_size, overlap=overlap)
+
+    def _min_dense_score(self) -> float:
+        env = os.getenv("RAG_MIN_DENSE_SCORE")
+        if env is not None:
+            try:
+                return float(env)
+            except ValueError:
+                pass
+        embedder = getattr(self.vector_store, "embedder", None)
+        return float(getattr(embedder, "min_relevance_score", 0.0) or 0.0)
 
     def rewrite_query(self, query: str) -> List[str]:
         """Expands user input into the primary query and domain-specific search variants."""
@@ -187,6 +200,12 @@ class RAGPipeline:
                 agent_id=agent_id,
                 top_k=top_k * 2
             )
+
+        # Drop dense hits that are not actually related (nearest neighbours always exist, even
+        # for off-topic questions). Keyword hits matched real terms and are kept.
+        min_score = self._min_dense_score()
+        if min_score > 0:
+            dense_results = [r for r in dense_results if (r.get("score") or 0.0) >= min_score]
 
         fused_candidates = self.reciprocal_rank_fusion(dense_results, keyword_results)
         reranked_results = self.rerank_candidates(primary_query, fused_candidates, top_k=top_k)

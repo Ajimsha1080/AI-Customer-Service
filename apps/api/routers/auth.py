@@ -306,6 +306,20 @@ async def accept_invitation(req: AcceptInvitationRequest, response: Response, db
         }
     }
 
+async def _reject_if_sso_enforced(db: AsyncSession, user: User) -> None:
+    """Organizations that enforce SSO allow sign-in only through their identity provider."""
+    if not user.organization_id:
+        return
+    res_sso = await db.execute(select(SSOConfig).where(SSOConfig.organization_id == user.organization_id))
+    sso_cfg = res_sso.scalar_one_or_none()
+    if sso_cfg and sso_cfg.enforce_sso:
+        user_domain = user.email.split("@")[1].lower() if "@" in user.email else ""
+        if not sso_cfg.domains or user_domain in [d.lower() for d in sso_cfg.domains]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="SSO_REQUIRED: Password login is disabled for your organization. Please log in using SSO."
+            )
+
 @router.post("/login")
 @limiter.limit("30/minute")
 async def login(request: Request, req: LoginRequest, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
@@ -351,39 +365,12 @@ async def login(request: Request, req: LoginRequest, response: Response, db: Asy
                 detail="EMAIL_NOT_VERIFIED: Please verify your email address to log in. The initial grace period has expired."
             )
 
-    # Check Organization-Enforced SSO Policy
-    if user.organization_id:
-        stmt_sso = select(SSOConfig).where(SSOConfig.organization_id == user.organization_id)
-        res_sso = await db.execute(stmt_sso)
-        sso_cfg = res_sso.scalar_one_or_none()
-        if sso_cfg and sso_cfg.enforce_sso:
-            user_domain = user.email.split("@")[1].lower() if "@" in user.email else ""
-            if not sso_cfg.domains or user_domain in [d.lower() for d in sso_cfg.domains]:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="SSO_REQUIRED: Password login is disabled for your organization. Please log in using SSO."
-                )
+    await _reject_if_sso_enforced(db, user)
 
-    # Multi-Factor Authentication Challenge
-    mfa_required = bool(user.mfa_enabled)
-    if user.role == UserRole.SUPER_ADMIN:
-        mfa_required = True
-    elif not mfa_required and user.organization_id:
-        stmt_org = select(Organization).where(Organization.id == user.organization_id)
-        res_org = await db.execute(stmt_org)
-        org = res_org.scalar_one_or_none()
-        if org and org.mfa_enforced:
-            mfa_required = True
-
-    if mfa_required:
-        from apps.api.routers.mfa import generate_mfa_ticket
-        ticket = generate_mfa_ticket(user.id)
-        return {
-            "mfa_required": True,
-            "mfa_ticket": ticket,
-            "user_id": user.id,
-            "message": "Multi-factor authentication required. Please verify with your authenticator code or recovery code."
-        }
+    # Multi-Factor Authentication Challenge (verify an enrolled authenticator, or enroll first)
+    from apps.api.routers.mfa import is_mfa_required, build_mfa_challenge
+    if await is_mfa_required(db, user):
+        return await build_mfa_challenge(db, user)
 
     await reset_login_failures(req.email, client_ip)
 
@@ -446,7 +433,8 @@ async def get_google_auth_url(redirect_uri: Optional[str] = None):
     return {"auth_url": auth_url, "client_id": settings.GOOGLE_CLIENT_ID, "state": state, "redirect_uri": server_redirect_uri}
 
 @router.post("/google/callback")
-async def google_auth_callback(req: GoogleAuthCallbackRequest, db: AsyncSession = Depends(get_db, scope="function")):
+@limiter.limit("30/minute")
+async def google_auth_callback(request: Request, req: GoogleAuthCallbackRequest, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
     """Exchanges Google OAuth authorization code for session tokens with strict token verification."""
     # 0.3 Enforce OAuth state verification against CSRF
     if not req.state or not verify_oauth_state(req.state):
@@ -550,21 +538,14 @@ async def google_auth_callback(req: GoogleAuthCallbackRequest, db: AsyncSession 
                 detail="ORGANIZATION_SUSPENDED: Your organization account has been suspended or deactivated. Contact support."
             )
 
-    access_token = create_access_token({"sub": user.id, "org_id": user.organization_id, "role": user.role.value if hasattr(user.role, "value") else str(user.role)})
-    refresh_token = create_refresh_token({"sub": user.id})
+    await _reject_if_sso_enforced(db, user)
 
-    return {
-        "access_token": access_token,
-        "refresh_token": refresh_token,
-        "token_type": "bearer",
-        "user": {
-            "id": user.id,
-            "email": user.email,
-            "full_name": user.full_name,
-            "role": user.role.value if hasattr(user.role, "value") else str(user.role),
-            "organization_id": user.organization_id
-        }
-    }
+    # Google sign-in proves the email, not the second factor: apply the same MFA policy as password login.
+    from apps.api.routers.mfa import is_mfa_required, build_mfa_challenge, issue_login_session
+    if await is_mfa_required(db, user):
+        return await build_mfa_challenge(db, user)
+
+    return await issue_login_session(db, request, response, user, login_type="google")
 
 @router.post("/logout")
 async def logout(req: LogoutRequest, response: Response, db: AsyncSession = Depends(get_db, scope="function")):
@@ -630,7 +611,8 @@ async def get_me(current_user: User = Depends(get_current_user)):
         "email": current_user.email,
         "full_name": current_user.full_name,
         "role": role_val,
-        "organization_id": current_user.organization_id
+        "organization_id": current_user.organization_id,
+        "mfa_enabled": bool(current_user.mfa_enabled),
     }
 
 @router.post("/forgot-password")

@@ -7,7 +7,7 @@ import { Modal } from '@/components/ui/modal';
 import { useToasts } from '@/components/ui/toast';
 import { SkeletonCard } from '@/components/ui/skeleton';
 
-const ACCEPTED = '.txt,.md,.csv,.json,.pdf,.doc,.docx';
+const ACCEPTED = '.txt,.md,.csv,.json,.pdf,.docx';
 
 export default function AppKnowledgeBasePage() {
   const [documents, setDocuments] = useState<any[]>([]);
@@ -105,7 +105,11 @@ export default function AppKnowledgeBasePage() {
       const res = await authFetch('/api/v1/knowledge/documents/upload', { method: 'POST', body: form });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Upload failed.');
-      showToast(`“${file.name}” added to the knowledge base`);
+      if (data.status === 'FAILED') {
+        showToast(`“${file.name}” was saved but couldn’t be indexed. Try uploading it again.`, 'error');
+      } else {
+        showToast(`“${file.name}” added to the knowledge base`);
+      }
       setIsAddModalOpen(false);
       await loadData();
     } catch (err: any) {

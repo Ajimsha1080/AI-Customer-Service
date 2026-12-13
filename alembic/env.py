@@ -26,7 +26,11 @@ target_metadata = Base.metadata
 
 # Use MIGRATION_DATABASE_URL (owner role) for alembic migrations, falling back to DATABASE_URL
 raw_db_url = os.getenv("MIGRATION_DATABASE_URL") or getattr(settings, "MIGRATION_DATABASE_URL", None) or settings.DATABASE_URL
-sync_db_url = raw_db_url.replace("+asyncpg", "").replace("+aiosqlite", "")
+# Name the sync driver explicitly: SQLAlchemy 2.1 maps a bare postgresql:// URL to psycopg (v3),
+# but this project installs psycopg2.
+sync_db_url = raw_db_url.replace("+asyncpg", "+psycopg2").replace("+aiosqlite", "")
+if sync_db_url.startswith("postgresql://"):
+    sync_db_url = "postgresql+psycopg2://" + sync_db_url[len("postgresql://"):]
 if "sqlite" in sync_db_url and not sync_db_url.startswith("sqlite:///"):
     sync_db_url = "sqlite:///./dev_hospitality.db"
 config.set_main_option("sqlalchemy.url", sync_db_url)

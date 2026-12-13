@@ -1,6 +1,7 @@
 'use client';
 import React, { useEffect, useState } from 'react';
 import { Key, ShieldCheck, RefreshCw, AlertCircle } from 'lucide-react';
+import { MfaCard } from '@/components/settings/mfa-card';
 
 interface PlatformCredentials {
   sarvam_api_key_configured: boolean;
@@ -53,6 +54,8 @@ export default function PlatformSettingsPage() {
           Managed provider keys and multi-tenant security policies. Secrets are loaded from secure KMS / environment config and masked.
         </p>
       </div>
+
+      <MfaCard />
 
       <div className="yc-card p-6 space-y-6">
         <h2 className="text-sm font-bold text-zinc-900 flex items-center gap-2">

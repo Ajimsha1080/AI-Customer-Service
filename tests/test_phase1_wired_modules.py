@@ -258,10 +258,28 @@ async def test_voice_pipeline_consent_and_pci_redaction(db_session):
     db_session.add(conv)
     await db_session.commit()
 
+    from apps.api.auth import create_guest_session_token
+    guest_headers = {"Authorization": f"Bearer {create_guest_session_token(conversation_id=conv_id, organization_id=org_id)}"}
+    other_conv_headers = {"Authorization": f"Bearer {create_guest_session_token(conversation_id='conv_other', organization_id=org_id)}"}
+
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        session_body = {
+            "conversation_id": conv_id,
+            "agent_id": agt.id,
+            "duration_seconds": 95,
+            "raw_transcript": "hello",
+            "consent_acknowledged": True
+        }
+        # 0. Billable sessions need the conversation's guest token (agent ids are public)
+        anon = await ac.post("/api/v1/voice/sessions", json=session_body)
+        assert anon.status_code == 401
+        wrong_conv = await ac.post("/api/v1/voice/sessions", json=session_body, headers=other_conv_headers)
+        assert wrong_conv.status_code == 403
+
         # 1. Rejection without consent chime
         no_consent = await ac.post(
             "/api/v1/voice/sessions",
+            headers=guest_headers,
             json={
                 "conversation_id": conv_id,
                 "organization_id": org_id,
@@ -278,6 +296,7 @@ async def test_voice_pipeline_consent_and_pci_redaction(db_session):
         # 2. Success with consent chime + PCI data redacted
         consent_ok = await ac.post(
             "/api/v1/voice/sessions",
+            headers=guest_headers,
             json={
                 "conversation_id": conv_id,
                 "organization_id": org_id,

@@ -40,8 +40,14 @@ async def test_guest_chat_mismatched_org_id_rejected():
 
 
 @pytest.mark.asyncio
-async def test_voice_tts_gtts_generation():
-    """Verify TTS endpoint generates real spoken audio (base64 audio/mp3) via gTTS."""
+async def test_voice_tts_gtts_generation(monkeypatch):
+    """Verify the TTS endpoint returns spoken audio from the dev gTTS path. The provider call is
+    stubbed (it needs network); provider failures now return 503 instead of a placeholder tone."""
+    import apps.api.routers.voice as voice_router
+    monkeypatch.setenv("SARVAM_API_KEY", "")
+    monkeypatch.setattr(voice_router.settings, "SARVAM_API_KEY", "", raising=False)
+    fake_mp3 = base64.b64encode(b"ID3" + b"\x00" * 1024).decode()
+    monkeypatch.setattr(voice_router, "_gtts_sync", lambda text, lang: fake_mp3)
     guest_token = create_guest_session_token(conversation_id="conv_tts_remed", organization_id="org_azure_group")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         tts_res = await client.post(

@@ -126,7 +126,7 @@ class TenantTokenBucketLimiter:
 
     async def reset_org_async(self, org_id: str):
         self.reset_org(org_id)
-        r = self._get_redis()
+        r = await self._get_redis()
         if r:
             try:
                 await r.delete(f"hac:ratelimit:tb:{org_id}:tokens", f"hac:ratelimit:tb:{org_id}:last")

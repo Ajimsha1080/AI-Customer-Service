@@ -1,3 +1,4 @@
+import os
 import base64
 import logging
 import uuid
@@ -13,6 +14,11 @@ class SAMLValidationError(Exception):
     pass
 
 _DEV_TEST_REPLAY_CACHE = set()
+
+# Tolerated clock difference between the IdP and this server. Zero rejects real logins from IdPs
+# whose clock runs a few seconds ahead; 2 minutes is the common SP default.
+DEFAULT_SAML_CLOCK_SKEW_SECONDS = int(os.getenv("SAML_CLOCK_SKEW_SECONDS", "120"))
+
 
 async def check_and_record_assertion_id(assertion_id: str, expires_at: datetime) -> bool:
     """Checks if assertion ID has been processed; records it in Redis with TTL.
@@ -53,7 +59,7 @@ def validate_saml_response(
     expected_audience: Optional[str] = None,
     expected_issuer: Optional[str] = None,
     expected_in_response_to: Optional[str] = None,
-    clock_skew_seconds: int = 0
+    clock_skew_seconds: int = DEFAULT_SAML_CLOCK_SKEW_SECONDS
 ) -> Dict[str, Any]:
     """Cryptographically validates a SAML 2.0 Response XML document against XSW and forgery.
     

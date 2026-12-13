@@ -12,27 +12,86 @@ from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 import io
 
+class DocumentExtractionError(ValueError):
+    """The file could not be turned into readable text (scanned PDF, corrupt or binary file)."""
+
+
+def _decode_text(content_bytes: bytes) -> str:
+    for enc in ("utf-8-sig", "utf-16"):
+        try:
+            return content_bytes.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return content_bytes.decode("latin-1")
+
+
+def _looks_like_readable_text(text: str) -> bool:
+    """Rejects binary junk: too many control / replacement characters."""
+    sample = text[:20000]
+    if not sample.strip():
+        return False
+    bad = sum(1 for c in sample if c == "\ufffd" or (ord(c) < 32 and c not in "\n\r\t"))
+    return bad / len(sample) < 0.02
+
+
+def _csv_to_text(raw: str) -> str:
+    """One line per row as "Header: value; Header: value" so each row keeps its meaning
+    when it lands in a chunk on its own (rate cards, menus, timetables)."""
+    import csv
+    rows = list(csv.reader(io.StringIO(raw)))
+    if len(rows) < 2:
+        return raw
+    header = [h.strip() for h in rows[0]]
+    lines = []
+    for row in rows[1:]:
+        cells = [f"{header[i] if i < len(header) and header[i] else f'Column {i+1}'}: {v.strip()}"
+                 for i, v in enumerate(row) if v and v.strip()]
+        if cells:
+            lines.append("; ".join(cells) + ".")
+    return "\n".join(lines) or raw
+
+
 def extract_text_from_file_bytes(filename: str, content_bytes: bytes) -> str:
+    """Extracts readable text, or raises DocumentExtractionError. Never returns the raw bytes of
+    a binary file as "text" (that used to put PDF/Word internals into the knowledge base)."""
     ext = filename.lower().split(".")[-1] if "." in filename else "txt"
-    if ext in ["txt", "md", "csv", "json"]:
-        return content_bytes.decode("utf-8", errors="ignore")
+    if ext in ("txt", "md", "json"):
+        text = _decode_text(content_bytes)
+    elif ext == "csv":
+        text = _csv_to_text(_decode_text(content_bytes))
     elif ext == "pdf":
         try:
             import pypdf
             reader = pypdf.PdfReader(io.BytesIO(content_bytes))
-            pages = [page.extract_text() or "" for page in reader.pages]
-            return "\n".join(pages).strip() or content_bytes.decode("utf-8", errors="ignore")
-        except Exception:
-            return content_bytes.decode("utf-8", errors="ignore")
-    elif ext in ["doc", "docx"]:
+            text = "\n".join((page.extract_text() or "") for page in reader.pages).strip()
+        except Exception as e:
+            raise DocumentExtractionError(f"Could not read this PDF ({type(e).__name__}). It may be corrupt or password-protected.")
+        if not text:
+            raise DocumentExtractionError("This PDF has no selectable text (it looks scanned). Please upload a text-based PDF or a .docx/.txt version.")
+    elif ext == "docx":
         try:
             import docx
-            doc = docx.Document(io.BytesIO(content_bytes))
-            paras = [p.text for p in doc.paragraphs if p.text]
-            return "\n".join(paras).strip() or content_bytes.decode("utf-8", errors="ignore")
-        except Exception:
-            return content_bytes.decode("utf-8", errors="ignore")
-    return content_bytes.decode("utf-8", errors="ignore")
+            d = docx.Document(io.BytesIO(content_bytes))
+            parts = [p.text for p in d.paragraphs if p.text and p.text.strip()]
+            # Tables (rate cards, timings) are kept row by row.
+            for table in d.tables:
+                for row in table.rows:
+                    cells = [c.text.strip() for c in row.cells if c.text and c.text.strip()]
+                    # Merged cells repeat their text; keep each value once per row.
+                    cells = list(dict.fromkeys(cells))
+                    if cells:
+                        parts.append(" | ".join(cells))
+            text = "\n".join(parts).strip()
+        except Exception as e:
+            raise DocumentExtractionError(f"Could not read this Word document ({type(e).__name__}).")
+        if not text:
+            raise DocumentExtractionError("This Word document contains no text.")
+    else:
+        raise DocumentExtractionError(f"Unsupported file type '.{ext}'.")
+
+    if not _looks_like_readable_text(text):
+        raise DocumentExtractionError("The file does not contain readable text.")
+    return text
 
 from services.database.session import get_db, set_tenant_context
 from services.database.rls_bootstrap import lookup_wa_mapping_by_phone
@@ -123,7 +182,7 @@ async def upload_knowledge_document(req: KnowledgeDocumentRequest, current_user:
     data_residency_router.validate_regional_call(tenant_region, target_reg)
 
     # Upload Safety Validation
-    allowed_types = {"txt", "pdf", "json", "md", "csv", "doc", "docx"}
+    allowed_types = {"txt", "pdf", "json", "md", "csv", "docx"}
     if req.document_type.lower() not in allowed_types:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported document type '{req.document_type}'. Allowed types: {sorted(list(allowed_types))}")
 
@@ -196,11 +255,17 @@ async def upload_multipart_document(
 
     filename = file.filename or "uploaded_file.txt"
     ext = filename.split(".")[-1].lower() if "." in filename else "txt"
-    allowed_types = {"txt", "pdf", "json", "md", "csv", "doc", "docx"}
+    # Legacy binary .doc is not supported (python-docx reads .docx only).
+    allowed_types = {"txt", "pdf", "json", "md", "csv", "docx"}
     if ext not in allowed_types:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported file format '{ext}'. Allowed: {sorted(list(allowed_types))}")
+        hint = " Please save it as .docx first." if ext == "doc" else ""
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported file format '{ext}'.{hint} Allowed: {sorted(list(allowed_types))}")
 
-    content = extract_text_from_file_bytes(filename, file_bytes)
+    try:
+        # PDF/Word parsing is CPU-bound: keep it off the event loop.
+        content = await asyncio.to_thread(extract_text_from_file_bytes, filename, file_bytes)
+    except DocumentExtractionError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
     doc_title = title or filename
     doc_id = str(uuid.uuid4())
 

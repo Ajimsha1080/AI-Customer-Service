@@ -1,6 +1,6 @@
 # Multi-stage non-root production Dockerfile for Hospitality Agent Cloud API
 # Stage 1: Build & wheels
-FROM python:3.12-slim@sha256:d8b7381ffdb2b1b3fbde2a04870f7cfcb8cb6ddb1c97a48dbe4889c0a6b73552 AS builder
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
 
 WORKDIR /build
 
@@ -11,13 +11,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY requirements.txt .
 
+# One virtualenv for every install step. With separate --prefix installs, the requirements step
+# could not see the CPU-only torch, reinstalled the CUDA build from PyPI and added ~4 GB of
+# NVIDIA libraries that a CPU server never uses.
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir --prefix=/install torch --index-url https://download.pytorch.org/whl/cpu && \
-    pip install --no-cache-dir --prefix=/install -r requirements.txt && \
-    pip install --no-cache-dir --prefix=/install gunicorn uvicorn[standard]
+    pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && \
+    pip install --no-cache-dir -r requirements.txt && \
+    pip install --no-cache-dir gunicorn uvicorn[standard] && \
+    if pip list 2>/dev/null | grep -qiE '^(nvidia-|triton )'; then \
+        echo "GPU packages found in a CPU image:" && pip list | grep -iE '^(nvidia-|triton )' && exit 1; \
+    fi
 
 # Stage 2: Final runtime container
-FROM python:3.12-slim@sha256:d8b7381ffdb2b1b3fbde2a04870f7cfcb8cb6ddb1c97a48dbe4889c0a6b73552 AS runner
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runner
 
 WORKDIR /app
 
@@ -29,8 +38,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN groupadd -g 10001 appgroup && \
     useradd -u 10001 -g appgroup -s /bin/bash -m appuser
 
-# Copy installed packages from builder
-COPY --from=builder /install /usr/local
+# Copy the virtualenv from the builder
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
 # Copy application files with proper ownership
 COPY --chown=appuser:appgroup . .
@@ -39,7 +49,7 @@ USER appuser
 
 # Bake the embedding model into the image so production never downloads it at request time.
 ENV HF_HOME=/home/appuser/.cache/huggingface
-RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2')"
+RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('intfloat/multilingual-e5-small')"
 
 EXPOSE 8000
 

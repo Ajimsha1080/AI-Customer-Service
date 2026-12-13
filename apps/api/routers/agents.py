@@ -4,7 +4,7 @@ import asyncio
 from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +14,7 @@ from services.database.models import (
     User, Agent, AgentStatus, AgentConfig, UserRole, Conversation, Message,
     SupportTicket, ConversationStatus, Property, Organization
 )
+from apps.api.config import settings
 from apps.api.auth import get_current_user, require_permission, verify_tenant_access, ROLE_HIERARCHY, create_guest_session_token, decode_guest_session_token
 from packages.agent_sdk.sdk import HospitalityAgentSDK
 from services.agent_runtime.engine import AgentRuntimeEngine
@@ -92,8 +93,16 @@ class UpdateAgentConfigRequest(BaseModel):
     greeting: Optional[str] = None
     enabled_tools: Optional[List[str]] = None
 
+MAX_GUEST_MESSAGE_CHARS = 4000
+CHAT_HISTORY_MESSAGES = 12
+
+# Fields of an agent turn that are safe to return to anonymous guests. Debug traces, raw tool
+# results, token counts and costs stay server-side.
+PUBLIC_CHAT_FIELDS = ("response", "status", "is_human_takeover", "sources", "latency_ms")
+
+
 class AgentChatRequest(BaseModel):
-    message: str
+    message: str = Field(..., min_length=1, max_length=MAX_GUEST_MESSAGE_CHARS)
     organization_id: Optional[str] = None
     property_id: Optional[str] = None
     conversation_id: Optional[str] = None
@@ -170,7 +179,7 @@ async def create_agent(req: CreateAgentRequest, current_user: User = Depends(req
         db_cfg = AgentConfig(
             id=f"cfg_{agent['id']}",
             agent_id=agent["id"],
-            model_name="sarvam-2b",
+            model_name=settings.DEFAULT_LLM_MODEL,
             system_prompt=req.system_prompt or "You are a helpful AI assistant.",
             greeting="Welcome! How can I assist you today?",
             enabled_tools=["search_property_information", "get_facility_status", "check_room_availability", "create_booking", "get_current_property_updates", "handoff_to_human"]
@@ -201,7 +210,7 @@ async def update_agent(agent_id: str, req: UpdateAgentConfigRequest, current_use
         cfg = AgentConfig(
             id=f"cfg_{agent_id}",
             agent_id=agent_id,
-            model_name=req.model_name or "sarvam-2b",
+            model_name=req.model_name or settings.DEFAULT_LLM_MODEL,
             system_prompt=req.system_prompt or "You are a helpful AI assistant.",
             greeting=req.greeting or "Welcome! How can I assist you today?",
             enabled_tools=req.enabled_tools or ["search_property_information", "get_facility_status", "check_room_availability", "create_booking", "get_current_property_updates", "handoff_to_human"]
@@ -275,7 +284,7 @@ async def get_agent(agent_id: str, current_user: User = Depends(get_current_user
         "agent_type": agent.agent_type,
         "status": agent.status,
         "config": {
-            "model_name": config.model_name if config else "sarvam-2b",
+            "model_name": (config.model_name if config and config.model_name else settings.DEFAULT_LLM_MODEL),
             "system_prompt": config.system_prompt if config else "You are a hospitality AI concierge.",
             "greeting": config.greeting if config else "Welcome! How can I assist you today?",
             "enabled_tools": config.enabled_tools if (config and config.enabled_tools) else [
@@ -347,6 +356,139 @@ async def _resolve_or_create_guest_conversation(
         db.add(conv)
         await db.flush()
     return conv
+
+
+async def _complete_guest_turn(
+    db: AsyncSession,
+    agent: Agent,
+    agent_id: str,
+    conv: Conversation,
+    req: "AgentChatRequest",
+    effective_org_id: str,
+    effective_prop_id: str,
+    guest_msg_id: Optional[str] = None,
+) -> dict:
+    """Runs one AI turn for a guest message that is already persisted: history, engine,
+    staff handoff, reply persistence, metering and realtime events. Commits."""
+    # 4. Load recent history for agent context continuity (bounded, newest last; the
+    # current guest message is excluded)
+    hist_stmt = select(Message).where(Message.conversation_id == conv.id)
+    if guest_msg_id:
+        hist_stmt = hist_stmt.where(Message.id != guest_msg_id)
+    hist_stmt = hist_stmt.order_by(Message.created_at.desc()).limit(CHAT_HISTORY_MESSAGES)
+    hist_res = await db.execute(hist_stmt)
+    messages = list(reversed(hist_res.scalars().all()))
+    conversation_history = [
+        {"role": "user" if m.sender_type == "guest" else "assistant", "content": m.content}
+        for m in messages
+    ]
+
+    cfg_stmt = select(AgentConfig).where(AgentConfig.agent_id == agent_id)
+    cfg_res = await db.execute(cfg_stmt)
+    config = cfg_res.scalar_one_or_none()
+
+    agent_config = {
+        "model_name": (config.model_name if config and config.model_name else settings.DEFAULT_LLM_MODEL),
+        "system_prompt": config.system_prompt if config else f"You are the AI Concierge for {agent.name}. Assist guests with amenities, services, dining, and requests.",
+        "enabled_tools": config.enabled_tools if (config and config.enabled_tools) else [
+            "search_property_information", "get_facility_status", "check_room_availability",
+            "create_booking", "get_current_property_updates", "get_today_activities",
+            "get_restaurant_status", "handoff_to_human"
+        ]
+    }
+
+    # Commit the guest message before the (slow) LLM call so no transaction or row lock is held
+    # while waiting on the model provider. The tenant is re-applied on the next transaction.
+    await db.commit()
+
+    engine_with_db = AgentRuntimeEngine(db_session=db)
+
+    result = await engine_with_db.execute_agent_turn(
+        agent_config=agent_config,
+        user_message=req.message,
+        conversation_history=conversation_history,
+        organization_id=effective_org_id,
+        property_id=effective_prop_id,
+        agent_id=agent_id,
+        channel=req.channel,
+        language=req.language,
+        conversation_id=conv.id
+    )
+    await set_tenant_context(db, effective_org_id)
+
+    # 5. Check if staff handoff was requested
+    tools_executed = result.get("tools_executed") or [
+        tc.get("tool") or tc.get("name") for tc in result.get("tool_calls", []) if isinstance(tc, dict)
+    ]
+    tools_called = result.get("debug_trace", {}).get("tools_called", [])
+    if (
+        "handoff_to_human" in tools_executed
+        or "handoff_to_human" in tools_called
+        or result.get("handoff_requested")
+        or result.get("status") in ["HUMAN_REQUESTED", "HUMAN_STAFF_TAKEN_OVER"]
+    ):
+        conv.is_human_takeover = True
+        conv.status = ConversationStatus.HUMAN_STAFF_TAKEN_OVER
+        result["status"] = "HUMAN_STAFF_TAKEN_OVER"
+        result["is_human_takeover"] = True
+        ticket = SupportTicket(
+            id=str(uuid.uuid4()),
+            organization_id=effective_org_id,
+            conversation_id=conv.id,
+            property_id=effective_prop_id,
+            issue_summary=f"Guest requested staff assistance: {req.message[:200]}",
+            status="OPEN",
+            priority="HIGH"
+        )
+        db.add(ticket)
+        await realtime_hub.publish(
+            event_type="STAFF_TAKEOVER_REQUESTED",
+            data={
+                "conversation_id": conv.id,
+                "ticket_id": ticket.id,
+                "summary": ticket.issue_summary
+            },
+            organization_id=effective_org_id,
+            property_id=effective_prop_id
+        )
+
+    # 6. Persist AI response message
+    ai_msg = Message(
+        id=str(uuid.uuid4()),
+        conversation_id=conv.id,
+        sender_type="agent",
+        content=result.get("response", ""),
+        tool_calls_json={"tools_executed": tools_executed}
+    )
+    db.add(ai_msg)
+    await db.flush()
+
+    # 7. Record metering usage event
+    await metering_service.record_usage_event_async(
+        organization_id=effective_org_id,
+        property_id=effective_prop_id,
+        agent_id=agent_id,
+        event_type="agent_turn",
+        provider="litellm",
+        quantity=1,
+        unit="turns",
+        db=db
+    )
+
+    # 8. Publish realtime turn event
+    await realtime_hub.publish(
+        event_type="CHAT_TURN_COMPLETED",
+        data={
+            "conversation_id": conv.id,
+            "agent_id": agent_id,
+            "response": ai_msg.content
+        },
+        organization_id=effective_org_id,
+        property_id=effective_prop_id
+    )
+
+    await db.commit()
+    return result
 
 
 @router.post("/{agent_id}/chat", tags=["Data Plane - Agent Execution"])
@@ -447,119 +589,11 @@ async def agent_chat(request: Request, agent_id: str, req: AgentChatRequest, db:
             "is_human_takeover": True
         }
 
-    # 4. Load recent history for agent context continuity (last 10 messages)
-    hist_stmt = select(Message).where(Message.conversation_id == conv.id).order_by(Message.created_at.asc())
-    hist_res = await db.execute(hist_stmt)
-    messages = hist_res.scalars().all()
-    conversation_history = [
-        {"role": "user" if m.sender_type == "guest" else "assistant", "content": m.content}
-        for m in messages[:-1]
-    ]
-
-    cfg_stmt = select(AgentConfig).where(AgentConfig.agent_id == agent_id)
-    cfg_res = await db.execute(cfg_stmt)
-    config = cfg_res.scalar_one_or_none()
-
-    agent_config = {
-        "model_name": config.model_name if config else "sarvam-2b",
-        "system_prompt": config.system_prompt if config else f"You are the AI Concierge for {agent.name}. Assist guests with amenities, services, dining, and requests.",
-        "enabled_tools": config.enabled_tools if (config and config.enabled_tools) else [
-            "search_property_information", "get_facility_status", "check_room_availability",
-            "create_booking", "get_current_property_updates", "get_today_activities",
-            "get_restaurant_status", "handoff_to_human"
-        ]
-    }
-
-    engine_with_db = AgentRuntimeEngine(db_session=db)
-
-    result = await engine_with_db.execute_agent_turn(
-        agent_config=agent_config,
-        user_message=req.message,
-        conversation_history=conversation_history,
-        organization_id=effective_org_id,
-        property_id=effective_prop_id,
-        agent_id=agent_id,
-        channel=req.channel,
-        language=req.language,
-        conversation_id=conv.id
-    )
-    await set_tenant_context(db, effective_org_id)
-
-    # 5. Check if staff handoff was requested
-    tools_executed = result.get("tools_executed") or [
-        tc.get("tool") or tc.get("name") for tc in result.get("tool_calls", []) if isinstance(tc, dict)
-    ]
-    tools_called = result.get("debug_trace", {}).get("tools_called", [])
-    if (
-        "handoff_to_human" in tools_executed
-        or "handoff_to_human" in tools_called
-        or result.get("handoff_requested")
-        or result.get("status") in ["HUMAN_REQUESTED", "HUMAN_STAFF_TAKEN_OVER"]
-    ):
-        conv.is_human_takeover = True
-        conv.status = ConversationStatus.HUMAN_STAFF_TAKEN_OVER
-        result["status"] = "HUMAN_STAFF_TAKEN_OVER"
-        result["is_human_takeover"] = True
-        ticket = SupportTicket(
-            id=str(uuid.uuid4()),
-            organization_id=effective_org_id,
-            conversation_id=conv.id,
-            property_id=effective_prop_id,
-            issue_summary=f"Guest requested staff assistance: {req.message[:200]}",
-            status="OPEN",
-            priority="HIGH"
-        )
-        db.add(ticket)
-        await realtime_hub.publish(
-            event_type="STAFF_TAKEOVER_REQUESTED",
-            data={
-                "conversation_id": conv.id,
-                "ticket_id": ticket.id,
-                "summary": ticket.issue_summary
-            },
-            organization_id=effective_org_id,
-            property_id=effective_prop_id
-        )
-
-    # 6. Persist AI response message
-    ai_msg = Message(
-        id=str(uuid.uuid4()),
-        conversation_id=conv.id,
-        sender_type="agent",
-        content=result.get("response", ""),
-        tool_calls_json={"tools_executed": tools_executed}
-    )
-    db.add(ai_msg)
-    await db.flush()
-
-    # 7. Record metering usage event
-    await metering_service.record_usage_event_async(
-        organization_id=effective_org_id,
-        property_id=effective_prop_id,
-        agent_id=agent_id,
-        event_type="agent_turn",
-        provider="litellm",
-        quantity=1,
-        unit="turns",
-        db=db
-    )
-
-    # 8. Publish realtime turn event
-    await realtime_hub.publish(
-        event_type="CHAT_TURN_COMPLETED",
-        data={
-            "conversation_id": conv.id,
-            "agent_id": agent_id,
-            "response": ai_msg.content
-        },
-        organization_id=effective_org_id,
-        property_id=effective_prop_id
-    )
-
-    result["conversation_id"] = conv.id
-    result["guest_token"] = guest_session_token
-    await db.commit()
-    return result
+    result = await _complete_guest_turn(db, agent, agent_id, conv, req, effective_org_id, effective_prop_id, guest_msg_id=guest_msg.id)
+    public = {k: result[k] for k in PUBLIC_CHAT_FIELDS if k in result}
+    public["conversation_id"] = conv.id
+    public["guest_token"] = guest_session_token
+    return public
 
 @router.post("/{agent_id}/chat/stream", tags=["Data Plane - Agent Execution"])
 @limiter.limit("30/minute")
@@ -653,45 +687,16 @@ async def agent_chat_stream(request: Request, agent_id: str, req: AgentChatReque
 
         return StreamingResponse(takeover_stream(), media_type="text/event-stream")
 
-    cfg_stmt = select(AgentConfig).where(AgentConfig.agent_id == agent_id)
-    cfg_res = await db.execute(cfg_stmt)
-    config = cfg_res.scalar_one_or_none()
-
-    agent_config = {
-        "model_name": config.model_name if config else "sarvam-2b",
-        "system_prompt": config.system_prompt if config else f"You are the AI Concierge for {agent.name}.",
-        "enabled_tools": config.enabled_tools if (config and config.enabled_tools) else []
-    }
-
-    engine_with_db = AgentRuntimeEngine(db_session=db)
-    result = await engine_with_db.execute_agent_turn(
-        agent_config=agent_config,
-        user_message=req.message,
-        conversation_history=[],
-        organization_id=effective_org_id,
-        property_id=effective_prop_id,
-        agent_id=agent_id,
-        channel=req.channel,
-        language=req.language
-    )
-
+    result = await _complete_guest_turn(db, agent, agent_id, conv, req, effective_org_id, effective_prop_id, guest_msg_id=guest_msg.id)
     full_response = result.get("response", "")
-    ai_msg = Message(
-        id=str(uuid.uuid4()),
-        conversation_id=conv.id,
-        sender_type="agent",
-        content=full_response
-    )
-    db.add(ai_msg)
-    await db.commit()
+    final_event = {k: result[k] for k in PUBLIC_CHAT_FIELDS if k in result}
+    final_event.update({"done": True, "conversation_id": conv.id, "guest_token": guest_session_token})
 
     async def token_generator():
-        words = full_response.split(" ")
-        for i, word in enumerate(words):
-            chunk = word + (" " if i < len(words) - 1 else "")
-            yield f"data: {json.dumps({'token': chunk, 'done': False})}\n\n"
-            await asyncio.sleep(0.02)
-        yield f"data: {json.dumps({'response': full_response, 'done': True, 'conversation_id': conv.id, 'guest_token': guest_session_token})}\n\n"
+        # The answer is complete (and safety-checked) before anything is sent, so it goes out at
+        # once: no artificial per-word delay. Clients still receive the usual token + done events.
+        yield f"data: {json.dumps({'token': full_response, 'done': False})}\n\n"
+        yield f"data: {json.dumps(final_event)}\n\n"
 
     return StreamingResponse(
         token_generator(),

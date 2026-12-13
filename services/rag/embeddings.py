@@ -13,6 +13,16 @@ logger = logging.getLogger("hospitality_agent_cloud.rag.embeddings")
 # Changing it requires a migration of the column and a full re-index.
 EMBEDDING_DIMENSION = 384
 
+# Default local model: multilingual (Hindi, Malayalam, Tamil, Telugu, Kannada, English, ...),
+# 384-dim (fits the existing column) and reads up to 512 tokens per chunk. Override with
+# EMBEDDING_MODEL; any change needs a re-index (scripts/reindex_knowledge.py), because stored
+# chunks are only compared with query vectors from the same model.
+DEFAULT_SENTENCE_TRANSFORMERS_MODEL = "intfloat/multilingual-e5-small"
+
+# Cosine score below which a dense hit is treated as irrelevant. Hashed dev embeddings are
+# not semantically calibrated, so they keep every hit.
+DEFAULT_MIN_DENSE_SCORE = 0.2
+
 
 def _is_production() -> bool:
     return os.getenv("ENVIRONMENT", "").lower() in ("production", "prod")
@@ -22,6 +32,14 @@ class BaseEmbeddingProvider(ABC):
     """Abstract Base Class for swappable vector embedding providers."""
     model_name: str = "unknown"
     dimension: int = EMBEDDING_DIMENSION
+    min_relevance_score: float = DEFAULT_MIN_DENSE_SCORE
+
+    def embed_query(self, text: str) -> List[float]:
+        """Embeds a search query (models with asymmetric prompts override this)."""
+        return self.embed_text(text)
+
+    async def embed_query_async(self, text: str) -> List[float]:
+        return await asyncio.to_thread(self.embed_query, text)
 
     @abstractmethod
     def embed_text(self, text: str) -> List[float]:
@@ -49,6 +67,7 @@ class LocalHashedEmbeddingProvider(BaseEmbeddingProvider):
             raise RuntimeError("Local hashed embeddings cannot be used in production. A real embedding provider (OpenAI or SentenceTransformers) is required.")
         self.dimension = dimension
         self.model_name = f"local-hashed-embedding-{dimension}"
+        self.min_relevance_score = 0.0
 
     def embed_text(self, text: str) -> List[float]:
         if _is_production():
@@ -71,14 +90,18 @@ class LocalHashedEmbeddingProvider(BaseEmbeddingProvider):
 
 
 class SentenceTransformersEmbeddingProvider(BaseEmbeddingProvider):
-    """Local dense embeddings with sentence-transformers (all-MiniLM-L6-v2, 384-dim).
-    The model is loaded once per process and shared (see get_embedding_provider)."""
-    def __init__(self, model_name: str = "all-MiniLM-L6-v2"):
-        self.model_name = model_name
+    """Local dense embeddings with sentence-transformers (default: multilingual-e5-small, 384-dim).
+    The model is loaded once per process and shared (see get_embedding_provider).
+    E5 models expect "query: " / "passage: " prefixes; they are added automatically."""
+    def __init__(self, model_name: Optional[str] = None):
+        self.model_name = model_name or os.getenv("EMBEDDING_MODEL") or DEFAULT_SENTENCE_TRANSFORMERS_MODEL
         self.dimension = 384
         self._model = None
         self._fallback: Optional[LocalHashedEmbeddingProvider] = None
         self._lock = threading.Lock()
+        is_e5 = "e5" in self.model_name.lower()
+        self._query_prefix = "query: " if is_e5 else ""
+        self._passage_prefix = "passage: " if is_e5 else ""
 
     def _load_model(self):
         if self._model is not None:
@@ -88,7 +111,11 @@ class SentenceTransformersEmbeddingProvider(BaseEmbeddingProvider):
                 return
             try:
                 from sentence_transformers import SentenceTransformer
-                self._model = SentenceTransformer(self.model_name)
+                model = SentenceTransformer(self.model_name)
+                dim = model.get_sentence_embedding_dimension()
+                if dim != EMBEDDING_DIMENSION:
+                    raise RuntimeError(f"model '{self.model_name}' emits {dim}-dim vectors; the store needs {EMBEDDING_DIMENSION}")
+                self._model = model
                 logger.info("[Embeddings] Loaded sentence-transformers model '%s'", self.model_name)
             except Exception as e:
                 if _is_production():
@@ -100,10 +127,17 @@ class SentenceTransformersEmbeddingProvider(BaseEmbeddingProvider):
     def embed_text(self, text: str) -> List[float]:
         return self.embed_documents([text])[0]
 
+    def embed_query(self, text: str) -> List[float]:
+        return self._encode([text], self._query_prefix)[0]
+
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        return self._encode(texts, self._passage_prefix)
+
+    def _encode(self, texts: List[str], prefix: str) -> List[List[float]]:
         self._load_model()
         if self._model:
-            return [v.tolist() for v in self._model.encode(list(texts), convert_to_numpy=True)]
+            inputs = [f"{prefix}{t}" for t in texts]
+            return [v.tolist() for v in self._model.encode(inputs, convert_to_numpy=True, normalize_embeddings=True)]
         if _is_production():
             raise RuntimeError("In production, sentence-transformers model is required. Fallback provider is forbidden.")
         return [self._fallback.embed_text(t) for t in texts]

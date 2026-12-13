@@ -93,7 +93,7 @@ export default function GuestConciergePage({ params }: { params?: { agent_id?: s
   const [language, setLanguage] = useState('English');
   const languageRef = useRef('English');
 
-  const [messages, setMessages] = useState([
+  const [messages, setMessages] = useState<{ sender: string; text: string; sources?: string[] }[]>([
     { sender: 'agent', text: WELCOME_GREETINGS.English }
   ]);
   const [propertyTitle, setPropertyTitle] = useState('AI Concierge Assistant');
@@ -209,7 +209,7 @@ export default function GuestConciergePage({ params }: { params?: { agent_id?: s
           sessionStorage.setItem(`guest_token_${agentId}`, data.guest_token);
         }
       }
-      setMessages(prev => [...prev, { sender: 'user', text: queryText }, { sender: 'agent', text: data.response || 'Message received.' }]);
+      setMessages(prev => [...prev, { sender: 'user', text: queryText }, { sender: 'agent', text: data.response || 'Message received.', sources: Array.isArray(data.sources) ? data.sources : [] }]);
       return data.response;
     } catch (e: any) {
       console.error("Voice execution error:", e);
@@ -223,11 +223,21 @@ export default function GuestConciergePage({ params }: { params?: { agent_id?: s
     const activeLang = languageRef.current || language;
     setVoiceState('speaking');
     try {
+      // The token state may not have updated yet right after the first reply; sessionStorage has it.
+      const token = (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(`guest_token_${agentId}`)) || guestToken;
+      if (!token) {
+        fallbackBrowserSpeech(text, activeLang);
+        return;
+      }
       const res = await fetch(`${API_BASE}/api/v1/voice/tts`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ text, language: activeLang })
       });
+      if (!res.ok) {
+        fallbackBrowserSpeech(text, activeLang);
+        return;
+      }
       const data = await res.json();
       if (data && data.audio_base64) {
         const mimeType = data.format || 'audio/mp3';
@@ -251,20 +261,45 @@ export default function GuestConciergePage({ params }: { params?: { agent_id?: s
     }
   };
 
-  const fallbackBrowserSpeech = (text: string, lang: string) => {
-    setVoiceState('speaking');
-    let timer = setTimeout(() => setVoiceState('idle'), 4500);
+  const loadBrowserVoices = (): Promise<SpeechSynthesisVoice[]> => {
+    // Chrome fills the voice list asynchronously: the first getVoices() call is often empty.
+    const voices = window.speechSynthesis.getVoices();
+    if (voices.length > 0) return Promise.resolve(voices);
+    return new Promise(resolve => {
+      const done = () => resolve(window.speechSynthesis.getVoices());
+      window.speechSynthesis.addEventListener('voiceschanged', done, { once: true });
+      setTimeout(done, 1000);
+    });
+  };
 
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  const fallbackBrowserSpeech = async (text: string, lang: string) => {
+    setVoiceState('speaking');
+    // Safety net only: reset the orb if the browser never reports the end of speech.
+    // Sized to the text (about 12 characters per second) instead of a fixed 4.5 s.
+    const timer = setTimeout(() => setVoiceState('idle'), Math.max(5000, (text.length / 12) * 1000 + 3000));
+
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      clearTimeout(timer);
+      setVoiceState('idle');
+      return;
+    }
+    {
       try {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
         const tag = getLanguageTag(lang);
         utterance.lang = tag;
-        
-        const voices = window.speechSynthesis.getVoices();
+
+        const voices = await loadBrowserVoices();
         const matchingVoice = voices.find(v => v.lang.toLowerCase().startsWith(tag.split('-')[0].toLowerCase()));
-        if (matchingVoice) utterance.voice = matchingVoice;
+        if (matchingVoice) {
+          utterance.voice = matchingVoice;
+        } else if (lang !== 'English') {
+          setVoiceError(`This browser has no ${lang} voice, so the reply is shown as text.`);
+          clearTimeout(timer);
+          setVoiceState('idle');
+          return;
+        }
 
         utterance.onend = () => {
           clearTimeout(timer);
@@ -383,7 +418,7 @@ export default function GuestConciergePage({ params }: { params?: { agent_id?: s
             sessionStorage.setItem(`guest_token_${agentId}`, data.guest_token);
           }
         }
-        setMessages(prev => [...prev, { sender: 'agent', text: data.response || 'Message received.' }]);
+        setMessages(prev => [...prev, { sender: 'agent', text: data.response || 'Message received.', sources: Array.isArray(data.sources) ? data.sources : [] }]);
       } else {
         console.warn('Concierge request failed', res.status, data.detail || data.error);
         setMessages(prev => [...prev, { sender: 'agent', text: FRIENDLY_ERROR }]);
@@ -501,7 +536,12 @@ export default function GuestConciergePage({ params }: { params?: { agent_id?: s
                 ) : (
                   <div key={idx} className="flex animate-fade-up items-end gap-2.5">
                     <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-950 text-[10px] font-semibold text-white">{initials || 'AI'}</div>
-                    <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-bl-md bg-white px-4 py-2.5 text-[15px] leading-relaxed text-zinc-800 shadow-card">{m.text}</div>
+                    <div className="max-w-[80%]">
+                      <div className="whitespace-pre-wrap rounded-2xl rounded-bl-md bg-white px-4 py-2.5 text-[15px] leading-relaxed text-zinc-800 shadow-card">{m.text}</div>
+                      {m.sources && m.sources.length > 0 && (
+                        <p className="mt-1 px-1 text-[11px] text-zinc-400">Source: {m.sources.slice(0, 3).join(' · ')}</p>
+                      )}
+                    </div>
                   </div>
                 )
               )}

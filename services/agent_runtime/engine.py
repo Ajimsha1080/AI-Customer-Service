@@ -48,8 +48,9 @@ MUTATING_TOOLS = {
 MODEL_REGISTRY = {
     "gpt-4o": "openai/gpt-4o",
     "gpt-4o-mini": "openai/gpt-4o-mini",
-    "sarvam-2b": "openai/sarvam-2b",
-    "sarvam-m": "openai/sarvam-m",
+    # Sarvam serves an OpenAI-compatible API; these are routed there (see _provider_kwargs).
+    "sarvam-2b": "sarvam/sarvam-m",
+    "sarvam-m": "sarvam/sarvam-m",
     "claude-sonnet": "anthropic/claude-sonnet-5-5",
     "claude-haiku": "anthropic/claude-haiku-5-5",
     "claude-3-5-sonnet": "anthropic/claude-sonnet-5-5",
@@ -101,6 +102,100 @@ def _sanitize_for_llm(text: str) -> str:
     """Strips secrets, card numbers and national IDs before text leaves for an LLM provider.
     Names, emails and phone numbers are kept because booking tools need them."""
     return pii_engine.sanitize_llm_prompt(text or "", {"allow_raw_pii": True})
+
+
+def _strip_secrets_for_output(text: str) -> str:
+    """Output filter: removes leaked secrets, card numbers and national IDs only. Phone numbers,
+    emails, prices and booking references are left intact (they are the answer)."""
+    return pii_engine.sanitize_llm_prompt(text or "", {"allow_raw_pii": True})
+
+
+def _resolve_model(model_name: Optional[str]) -> str:
+    """Agent-config alias -> LiteLLM model id."""
+    name = model_name or settings.DEFAULT_LLM_MODEL
+    if name in MODEL_REGISTRY:
+        return MODEL_REGISTRY[name]
+    if "/" in name:
+        return name
+    return MODEL_REGISTRY.get(settings.DEFAULT_LLM_MODEL, f"openai/{settings.DEFAULT_LLM_MODEL}")
+
+
+SARVAM_OPENAI_COMPAT_BASE = "https://api.sarvam.ai/v1"
+
+
+def _sarvam_key() -> str:
+    return os.getenv("SARVAM_API_KEY") or settings.SARVAM_API_KEY or ""
+
+
+def _provider_kwargs(litellm_model: str) -> Dict[str, Any]:
+    """LiteLLM call arguments for a resolved model. "sarvam/<model>" goes to Sarvam's
+    OpenAI-compatible endpoint with the Sarvam key."""
+    if litellm_model.startswith("sarvam/"):
+        return {
+            "model": "openai/" + litellm_model.split("/", 1)[1],
+            "api_base": SARVAM_OPENAI_COMPAT_BASE,
+            "api_key": _sarvam_key(),
+            "extra_headers": {"api-subscription-key": _sarvam_key()},
+        }
+    return {"model": litellm_model}
+
+
+def _provider_key_configured(litellm_model: str) -> bool:
+    provider = litellm_model.split("/", 1)[0] if "/" in litellm_model else "openai"
+    if provider == "sarvam":
+        return _is_real_key(_sarvam_key())
+    key = {
+        "openai": settings.OPENAI_API_KEY or os.getenv("OPENAI_API_KEY"),
+        "anthropic": settings.ANTHROPIC_API_KEY or os.getenv("ANTHROPIC_API_KEY"),
+        "gemini": settings.GOOGLE_API_KEY or os.getenv("GOOGLE_API_KEY"),
+    }.get(provider)
+    return _is_real_key(key)
+
+
+# Script ranges used to tell whether text is already in the target language.
+_SCRIPT_RANGES = {
+    "Hindi": ("\u0900", "\u097f"),
+    "Malayalam": ("\u0d00", "\u0d7f"),
+    "Tamil": ("\u0b80", "\u0bff"),
+    "Telugu": ("\u0c00", "\u0c7f"),
+    "Kannada": ("\u0c80", "\u0cff"),
+}
+
+
+def _mostly_in_script(text: str, language: str) -> bool:
+    rng = _SCRIPT_RANGES.get(language)
+    if not rng:
+        return False
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return False
+    in_script = sum(1 for c in letters if rng[0] <= c <= rng[1])
+    return in_script / len(letters) >= 0.5
+
+
+_FOLLOW_UP_MAX_WORDS = 8
+
+
+def _build_retrieval_query(user_message: str, conversation_history: List[Dict[str, str]]) -> str:
+    """Short follow-ups ("and on Sunday?", "what about kids?") are searched together with the
+    guest's previous question, so retrieval keeps the topic of the conversation."""
+    if len(re.findall(r"\w+", user_message or "")) > _FOLLOW_UP_MAX_WORDS:
+        return user_message
+    for h in reversed(conversation_history or []):
+        if isinstance(h, dict) and h.get("role") == "user" and str(h.get("content") or "").strip():
+            prev = re.sub(r"^\[Language:[^\]]*\]\s*", "", str(h["content"]).strip())
+            return f"{prev[:300]} {user_message}"
+    return user_message
+
+
+def _sources_from_context(rag_context: str) -> List[str]:
+    """Distinct document titles cited in the assembled context, for guest-facing source labels."""
+    titles: List[str] = []
+    for m in re.finditer(r"\[Citation \d+: ([^\]\(]+?)(?: \([^\)]*\))?\]", rag_context or ""):
+        t = m.group(1).strip()
+        if t and t not in titles:
+            titles.append(t)
+    return titles
 
 
 def _response_cost(response: Any, model: str, tokens: int) -> float:
@@ -222,7 +317,8 @@ class AgentRuntimeEngine:
         if any(pat in user_lower for pat in injection_patterns):
             return {"is_safe": False, "reason": "PROMPT_INJECTION_PREVENTED", "message": SAFE_REFUSAL_MESSAGE}
 
-        if litellm and _is_real_key(settings.OPENAI_API_KEY):
+        moderation_model = _resolve_model(settings.DEFAULT_LLM_MODEL)
+        if litellm and _provider_key_configured(moderation_model):
             try:
                 mod_messages = [
                     {
@@ -240,9 +336,10 @@ class AgentRuntimeEngine:
                 ]
                 response = await asyncio.wait_for(
                     litellm.acompletion(
-                        model=settings.DEFAULT_LLM_MODEL,
+                        **_provider_kwargs(moderation_model),
                         messages=mod_messages,
-                        temperature=0.0
+                        temperature=0.0,
+                        max_tokens=60
                     ),
                     timeout=5.0
                 )
@@ -252,7 +349,10 @@ class AgentRuntimeEngine:
                     tokens = getattr(usage, "total_tokens", 0) if usage else 0
                     llm_router.record_spend(organization_id, _response_cost(response, settings.DEFAULT_LLM_MODEL, tokens or 0))
                 match = re.search(r"\{.*\}", res_content, re.DOTALL)
-                verdict = json.loads(match.group(0)) if match else {}
+                if not match:
+                    # An unparseable verdict is an unavailable classifier, not an unsafe message.
+                    raise ValueError(f"unparseable moderation verdict: {res_content[:80]!r}")
+                verdict = json.loads(match.group(0))
                 if verdict.get("safe") is not True:
                     return {"is_safe": False, "reason": "LLM_MODERATION_POLICY_VIOLATION", "message": SAFE_REFUSAL_MESSAGE}
             except Exception as e:
@@ -277,34 +377,35 @@ class AgentRuntimeEngine:
         user_context: Dict[str, Any],
         debug_trace: Dict[str, Any],
         tool_calls_executed: List[Dict[str, Any]],
-        timeout_seconds: float = 15.0
+        timeout_seconds: float = 15.0,
+        reply_language: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Multi-turn LiteLLM tool-calling loop with hard timeouts. Returns None only when no
         state-changing tool ran, so the caller can safely fall back."""
         if not litellm:
             return None
 
-        openai_key = settings.OPENAI_API_KEY or os.getenv("OPENAI_API_KEY") or ""
-        anthropic_key = settings.ANTHROPIC_API_KEY or os.getenv("ANTHROPIC_API_KEY") or ""
-        google_key = settings.GOOGLE_API_KEY or os.getenv("GOOGLE_API_KEY") or ""
-        if not any(_is_real_key(k) for k in [openai_key, anthropic_key, google_key]):
+        target_model = _resolve_model(model_name)
+        if not _provider_key_configured(target_model):
             return None
 
         # Only offer the model tools this agent may actually run (none if none are enabled).
         tool_schemas = [s for s in HospitalityToolRegistry.get_tool_schemas() if s["function"]["name"] in (enabled_tools or [])]
 
+        language_note = ""
+        if reply_language and reply_language != "English":
+            # The answer is translated afterwards by a dedicated Indic translation step, which
+            # expects English input; answering in English keeps that step from re-translating.
+            language_note = (f"\n\nThe guest prefers {reply_language}. Write your answer in English; "
+                             f"it will be translated into {reply_language} automatically.")
         messages: List[Any] = [
-            {"role": "system", "content": f"{system_prompt}\n\n{UNTRUSTED_CONTEXT_INSTRUCTIONS}\n\nPROPERTY KNOWLEDGE:\n{rag_context}"}
+            {"role": "system", "content": f"{system_prompt}{language_note}\n\n{UNTRUSTED_CONTEXT_INSTRUCTIONS}\n\nPROPERTY KNOWLEDGE:\n{rag_context}"}
         ]
         for h in conversation_history[-6:]:
             if isinstance(h, dict) and h.get("role") in ("user", "assistant") and "content" in h:
                 messages.append({"role": h["role"], "content": _sanitize_for_llm(str(h["content"]))})
         messages.append({"role": "user", "content": user_message})
 
-        target_model = MODEL_REGISTRY.get(
-            model_name,
-            model_name if "/" in model_name else MODEL_REGISTRY.get(settings.DEFAULT_LLM_MODEL, f"openai/{settings.DEFAULT_LLM_MODEL}"),
-        )
         agent_status = "AI_ACTIVE"
         final_text = None
         total_tokens_used = 0
@@ -318,15 +419,21 @@ class AgentRuntimeEngine:
             return {"response": summary, "status": agent_status, "tokens_used": total_tokens_used, "cost_usd": total_cost}
 
         max_turns = 4
+        # One budget for the whole turn (all model calls), not timeout_seconds per call.
+        deadline = time.monotonic() + timeout_seconds * 2
         for turn in range(max_turns):
-            kwargs: Dict[str, Any] = {"model": target_model, "messages": messages, "temperature": 0.2}
+            remaining = deadline - time.monotonic()
+            if remaining <= 1.0:
+                debug_trace["guardrail_triggered"] = "LLM_TURN_BUDGET_EXHAUSTED"
+                return _partial_result("AFTER_TURN_BUDGET")
+            kwargs: Dict[str, Any] = {**_provider_kwargs(target_model), "messages": messages, "temperature": 0.2}
             if tool_schemas:
                 kwargs["tools"] = tool_schemas
                 # On the last turn, force a text answer instead of more tool calls.
                 kwargs["tool_choice"] = "none" if turn == max_turns - 1 else "auto"
 
             try:
-                response = await asyncio.wait_for(litellm.acompletion(**kwargs), timeout=timeout_seconds)
+                response = await asyncio.wait_for(litellm.acompletion(**kwargs), timeout=min(timeout_seconds, remaining))
             except asyncio.TimeoutError:
                 debug_trace["guardrail_triggered"] = "LLM_TIMEOUT_TRIGGERED"
                 debug_trace["provider_mode"] = "TIMEOUT_FALLBACK_RAG"
@@ -385,6 +492,8 @@ class AgentRuntimeEngine:
 
     async def _translate(self, response_text: str, language: str, debug_trace: Dict[str, Any]) -> str:
         """Translates the final answer for Indic languages via Sarvam (no truncation)."""
+        if _mostly_in_script(response_text, language):
+            return response_text
         sarvam_key = os.getenv("SARVAM_API_KEY") or settings.SARVAM_API_KEY or ""
         if not _is_real_key(sarvam_key):
             return response_text
@@ -508,9 +617,12 @@ class AgentRuntimeEngine:
         if not feature_flags.is_enabled("llm_tools", org_id=organization_id):
             enabled_tools = []
 
+        sources: List[str] = []
+
         def _result(response: str, status: str, tokens: int, cost: float) -> Dict[str, Any]:
             return {
                 "response": response,
+                "sources": list(sources),
                 "status": status,
                 "tool_calls": tool_calls_executed,
                 "debug_trace": debug_trace,
@@ -525,8 +637,16 @@ class AgentRuntimeEngine:
             debug_trace["provider_mode"] = "DETERMINISTIC_DEGRADED_FALLBACK"
             return _result(degraded["content"], "AI_ACTIVE", 0, 0.0)
 
-        # 1. Guardrail pre-check
-        guardrail_res = await self.check_guardrails(user_message, conversation_history, enabled_tools=enabled_tools, organization_id=organization_id)
+        # Retrieval query: fully masked (no contact details are needed to search documents), and
+        # short follow-ups are expanded with the previous question so the topic is kept.
+        retrieval_query = pii_engine.redact_pii(_build_retrieval_query(user_message, conversation_history), mode="redact")
+
+        # 1 + 2. Guardrail pre-check and RAG retrieval run concurrently (retrieval is read-only,
+        # its result is discarded if the message is blocked).
+        guardrail_res, rag_context = await asyncio.gather(
+            self.check_guardrails(user_message, conversation_history, enabled_tools=enabled_tools, organization_id=organization_id),
+            self.rag_pipeline.retrieve_context(retrieval_query, organization_id, property_id, agent_id),
+        )
         if not guardrail_res["is_safe"]:
             reason = guardrail_res["reason"]
             debug_trace["guardrail_triggered"] = "PROMPT_INJECTION_PREVENTED" if "INJECTION" in reason else reason
@@ -538,13 +658,12 @@ class AgentRuntimeEngine:
 
         # Text that leaves for third-party providers: secrets/cards/IDs stripped.
         llm_user_message = _sanitize_for_llm(user_message)
-        # Retrieval query: fully masked (no contact details needed to search documents).
-        retrieval_query = pii_engine.sanitize_llm_prompt(user_message)
 
-        # 2. RAG retrieval (retrieved text is untrusted: strip injected instructions)
-        rag_context = await self.rag_pipeline.retrieve_context(retrieval_query, organization_id, property_id, agent_id)
+        # Retrieved text is untrusted: strip injected instructions.
         rag_context, removed_lines = ai_guardrails.sanitize_retrieved_context(rag_context)
         debug_trace["rag_context_retrieved"] = NO_CONTEXT_MESSAGE not in rag_context
+        if debug_trace["rag_context_retrieved"]:
+            sources.extend(_sources_from_context(rag_context))
         if removed_lines:
             debug_trace["rag_injection_lines_removed"] = removed_lines
 
@@ -566,7 +685,8 @@ class AgentRuntimeEngine:
             user_context=user_context,
             debug_trace=debug_trace,
             tool_calls_executed=tool_calls_executed,
-            timeout_seconds=settings.LLM_TIMEOUT_SECONDS
+            timeout_seconds=settings.LLM_TIMEOUT_SECONDS,
+            reply_language=language,
         )
 
         if litellm_turn_res and litellm_turn_res.get("response"):
@@ -595,7 +715,9 @@ class AgentRuntimeEngine:
             response_text = "I apologize, but I cannot assist with that request due to content safety policies."
             debug_trace["guardrail_triggered"] = safety_reason
 
-        response_text = pii_engine.redact_pii(response_text, mode="mask")
+        # Only secrets/cards/IDs are removed: masking "phone-like" digit runs corrupted prices,
+        # booking references and the property's own contact numbers.
+        response_text = _strip_secrets_for_output(response_text)
 
         # Grounding signal for observability (non-blocking)
         if debug_trace["rag_context_retrieved"] and not tool_calls_executed:
@@ -630,9 +752,11 @@ class AgentRuntimeEngine:
 
         if _contains_any_word(user_lower, ["available", "availability", "vacancy", "check in", "check-in", "dates", "room", "rooms", "rate", "rates", "price", "prices", "suite", "villa", "cottage"]):
             avail_res = await run("check_room_availability", {"query": user_message})
-            rooms = avail_res.get("result", {}).get("available_rooms", []) if avail_res.get("success") else []
+            avail_result = avail_res.get("result", {}) if avail_res.get("success") else {}
+            rooms = avail_result.get("available_rooms", [])
+            currency = avail_result.get("currency") or "USD"
             if rooms:
-                room_list = ", ".join([f"{r.get('room_type')} (${r.get('price_per_night') or r.get('rate_per_night')}/night)" for r in rooms])
+                room_list = ", ".join([f"{r.get('room_type')} ({currency} {r.get('price_per_night') or r.get('rate_per_night')}/night)" for r in rooms])
                 return f"We have room availability for your requested dates! Available options: {room_list}. Would you like me to book one for you?", agent_status
             if avail_res.get("success"):
                 return "There are currently no rooms available matching your request.", agent_status
@@ -652,7 +776,7 @@ class AgentRuntimeEngine:
             act_res = await run("get_today_activities", {})
             acts = act_res.get("result", {}).get("activities", []) if act_res.get("success") else []
             if acts:
-                items = [f"• {a.get('title') or a.get('name')} at {a.get('location')} (${a.get('price', 0.0)})" for a in acts]
+                items = [f"• {a.get('title') or a.get('name')} at {a.get('location')}" + (f" ({a.get('price')})" if a.get('price') else "") for a in acts]
                 return "Here is today's resort activity schedule:\n" + "\n".join(items), agent_status
             return "There are currently no scheduled activities for today.", agent_status
 

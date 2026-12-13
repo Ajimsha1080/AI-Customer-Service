@@ -138,6 +138,16 @@ class Settings(BaseSettings):
         if self.ENVIRONMENT.lower() not in ("production", "prod"):
             if not self.SECRET_KEY or "change" in self.SECRET_KEY or "dev_" in self.SECRET_KEY:
                 self.SECRET_KEY = secrets.token_hex(32)
+                # SECRET_KEY also derives the key that encrypts data at rest (MFA secrets, integration
+                # credentials). A random per-process key cannot decrypt what another process or an
+                # earlier run encrypted, so say so loudly instead of failing at random later.
+                import logging
+                logging.getLogger("hospitality_agent_cloud.config").warning(
+                    "SECRET_KEY is unset or a placeholder, so a random key was generated for this process. "
+                    "Encrypted data (MFA secrets, integration credentials) will not decrypt after a restart "
+                    "or in another worker process. Set SECRET_KEY to a fixed random value, e.g. "
+                    "python -c \"import secrets; print(secrets.token_hex(32))\"."
+                )
             if not self.JWT_SECRET_KEY or "change" in self.JWT_SECRET_KEY or "dev_" in self.JWT_SECRET_KEY:
                 self.JWT_SECRET_KEY = secrets.token_hex(32)
             if not self.JWT_REFRESH_SECRET_KEY or "change" in self.JWT_REFRESH_SECRET_KEY or "dev_" in self.JWT_REFRESH_SECRET_KEY:
