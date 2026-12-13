@@ -97,7 +97,7 @@ spec:
         - name: worker
           image: "{{ .Values.worker.image.repository }}:{{ .Values.worker.image.tag | default (required "set image.tag to the git SHA pushed by CI" .Values.image.tag) }}"
           imagePullPolicy: {{ .Values.worker.image.pullPolicy }}
-          command: ["python", "-m", "services.operations.worker"]
+          command: ["python", "-m", "services.tasks.worker"]
           securityContext:
             allowPrivilegeEscalation: {{ .Values.worker.securityContext.allowPrivilegeEscalation }}
             readOnlyRootFilesystem: {{ .Values.worker.securityContext.readOnlyRootFilesystem }}
