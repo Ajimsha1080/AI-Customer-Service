@@ -22,7 +22,7 @@ spec:
         runAsNonRoot: {{ .Values.securityContext.runAsNonRoot }}
       containers:
         - name: api
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ .Values.image.repository }}:{{ required "set image.tag to the git SHA pushed by CI" .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext:
             allowPrivilegeEscalation: {{ .Values.securityContext.allowPrivilegeEscalation }}
@@ -95,7 +95,7 @@ spec:
         runAsNonRoot: {{ .Values.worker.securityContext.runAsNonRoot }}
       containers:
         - name: worker
-          image: "{{ .Values.worker.image.repository }}:{{ .Values.worker.image.tag }}"
+          image: "{{ .Values.worker.image.repository }}:{{ .Values.worker.image.tag | default (required "set image.tag to the git SHA pushed by CI" .Values.image.tag) }}"
           imagePullPolicy: {{ .Values.worker.image.pullPolicy }}
           command: ["python", "-m", "services.operations.worker"]
           securityContext:

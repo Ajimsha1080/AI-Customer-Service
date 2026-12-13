@@ -1,15 +1,20 @@
 replicaCount: 3
 
+# Deploy an immutable tag: the git SHA that CI pushed and signed, e.g.
+#   helm upgrade --install hospitality-agent . --set image.tag=<sha>
+# "latest" with IfNotPresent leaves nodes running whatever they pulled first.
 image:
   repository: ghcr.io/ajimsha1080/ai-customer-service-api
   pullPolicy: IfNotPresent
-  tag: "latest"
+  tag: ""
 
 worker:
   replicaCount: 3
-  image: ghcr.io/ajimsha1080/ai-customer-service-api
-  pullPolicy: IfNotPresent
-  tag: "latest"
+  # Same image as the API; tag defaults to image.tag when left empty.
+  image:
+    repository: ghcr.io/ajimsha1080/ai-customer-service-api
+    pullPolicy: IfNotPresent
+    tag: ""
   resources:
     requests:
       cpu: 250m
@@ -30,7 +35,7 @@ worker:
 webImage:
   repository: ghcr.io/ajimsha1080/ai-customer-service-web
   pullPolicy: IfNotPresent
-  tag: "latest"
+  tag: ""
 
 imagePullSecrets: []
 nameOverride: ""

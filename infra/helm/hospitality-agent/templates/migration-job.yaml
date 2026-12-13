@@ -16,7 +16,7 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: alembic-upgrade
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ .Values.image.repository }}:{{ required "set image.tag to the git SHA pushed by CI" .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["alembic", "upgrade", "head"]
           envFrom:

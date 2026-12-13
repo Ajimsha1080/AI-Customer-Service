@@ -78,7 +78,8 @@ jobs:
         run: ruff check .
 
       - name: Run Mypy Static Type Checking
-        run: mypy apps services --ignore-missing-imports
+        # Settings and the grandfathered-module ratchet live in mypy.ini.
+        run: mypy apps services
 
       - name: Set up Node.js 20
         uses: actions/setup-node@v4
@@ -246,9 +247,13 @@ jobs:
         run: npx playwright test
 
   load-smoke-test:
-    name: Load Smoke Test (k6 Concurrency & SLA Validation)
+    name: Load Smoke Test (k6, informational)
     runs-on: ubuntu-latest
     needs: [backend-tests]
+    # Informational only: the server runs on an empty SQLite DB and the script targets an agent
+    # that is not seeded, so its numbers do not reflect real chat latency yet. Seed a test agent
+    # and point API_BASE at a Postgres-backed stack before making this job a release gate.
+    continue-on-error: true
     services:
       redis:
         image: redis:7-alpine
@@ -280,20 +285,32 @@ jobs:
           sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
           echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
           sudo apt-get update && sudo apt-get install -y k6
-          k6 run tests/load/k6_load_test.js || true
+          k6 run tests/load/k6_load_test.js
 
   build-and-push:
-    name: Container Build, SBOM, Vulnerability Scan & Cosign Signing
-    needs: [security-audit, lint-and-typecheck, backend-tests]
+    name: Container Build, Vulnerability Gate, SBOM & Cosign Signing
+    needs: [security-audit, lint-and-typecheck, backend-tests, e2e-playwright]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
       id-token: write
+    strategy:
+      matrix:
+        include:
+          - component: api
+            dockerfile: infra/docker/Dockerfile.api
+          - component: web
+            dockerfile: infra/docker/Dockerfile.web
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      # Registry paths must be lowercase; github.repository keeps the owner's capitals.
+      # Resulting names (e.g. ghcr.io/ajimsha1080/ai-customer-service-api) match the Helm values.
+      - name: Compute image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-${{ matrix.component }}" >> "$GITHUB_ENV"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -308,45 +325,41 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & Push API Image
-        id: build-api
+      # Build locally first so a vulnerable image is never pushed.
+      - name: Build image
         uses: docker/build-push-action@v5
         with:
           context: .
-          file: infra/docker/Dockerfile.api
-          push: true
-          tags: |
-            ghcr.io/${{ github.repository }}/api:latest
-            ghcr.io/${{ github.repository }}/api:${{ github.sha }}
+          file: ${{ matrix.dockerfile }}
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
 
-      - name: Generate SBOM for API Image
-        uses: anchore/sbom-action@v0
-        with:
-          image: ghcr.io/${{ github.repository }}/api:${{ github.sha }}
-          format: spdx-json
-          output-file: api-sbom.spdx.json
-
-      - name: Scan API Image with Trivy
+      - name: Trivy scan (blocks on fixable CRITICAL/HIGH)
         uses: aquasecurity/trivy-action@master
         with:
-          image-ref: ghcr.io/${{ github.repository }}/api:${{ github.sha }}
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
           format: "table"
-          exit-code: "0"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+          exit-code: "1"
 
-      - name: Build & Push Web Image
-        id: build-web
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: infra/docker/Dockerfile.web
-          push: true
-          tags: |
-            ghcr.io/${{ github.repository }}/web:latest
-            ghcr.io/${{ github.repository }}/web:${{ github.sha }}
+      - name: Push image
+        run: |
+          docker tag "$IMAGE:${{ github.sha }}" "$IMAGE:latest"
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"
+          echo "DIGEST_REF=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:${{ github.sha }}")" >> "$GITHUB_ENV"
 
-      - name: Generate SBOM for Web Image
+      - name: Sign image (keyless, GitHub OIDC)
+        run: cosign sign --yes "$DIGEST_REF"
+
+      - name: Generate SBOM
         uses: anchore/sbom-action@v0
         with:
-          image: ghcr.io/${{ github.repository }}/web:${{ github.sha }}
+          image: ${{ env.IMAGE }}:${{ github.sha }}
           format: spdx-json
-          output-file: web-sbom.spdx.json
+          output-file: ${{ matrix.component }}-sbom.spdx.json
+
+      - name: Attest SBOM to the signed image
+        run: cosign attest --yes --type spdxjson --predicate "${{ matrix.component }}-sbom.spdx.json" "$DIGEST_REF"
