@@ -67,6 +67,9 @@ async def test_audit_log_without_org_goes_to_platform_chain_and_keeps_session_us
         await session.commit()
 
     async with AsyncSessionLocal() as session:
+        # Row-level security only shows rows of the session's tenant; platform entries live
+        # under the platform tenant, so read them as that tenant.
+        await set_tenant_context(session, PLATFORM_AUDIT_ORG_ID)
         rows = (await session.execute(select(AuditLog).where(AuditLog.action == marker))).scalars().all()
         assert len(rows) == 1 and rows[0].organization_id == PLATFORM_AUDIT_ORG_ID
         row = rows[0]

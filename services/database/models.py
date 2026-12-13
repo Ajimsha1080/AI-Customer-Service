@@ -623,12 +623,18 @@ class ApiKey(Base):
 
 class WhatsAppChannelMapping(Base):
     __tablename__ = "whatsapp_channel_mappings"
+    # Index names match migration f1a2b3c4d5e6, so `alembic check` reports no drift.
+    __table_args__ = (
+        Index("ix_wa_mapping_org_id", "organization_id"),
+        Index("ix_wa_mapping_phone_number_id", "phone_number_id"),
+        Index("ix_wa_mapping_agent_id", "agent_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
-    phone_number_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
-    organization_id: Mapped[str] = mapped_column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    phone_number_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    organization_id: Mapped[str] = mapped_column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
     property_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("properties.id", ondelete="CASCADE"), nullable=True)
-    agent_id: Mapped[str] = mapped_column(String(36), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False, index=True)
+    agent_id: Mapped[str] = mapped_column(String(36), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=get_utc_now)
 

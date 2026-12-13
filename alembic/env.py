@@ -41,6 +41,17 @@ def compare_type(context, inspected_column, metadata_column, inspected_type, met
             return False
     return None
 
+# Indexes created with raw SQL in migrations (pgvector HNSW, expression GIN) that the ORM
+# models cannot express; without this, `alembic check` reports them as drift to drop.
+RAW_SQL_INDEXES = {"idx_document_chunks_embedding_hnsw", "idx_document_chunks_content_fts"}
+
+
+def include_object(obj, name, type_, reflected, compare_to):
+    if type_ == "index" and name in RAW_SQL_INDEXES:
+        return False
+    return True
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
     url = config.get_main_option("sqlalchemy.url")
@@ -50,7 +61,8 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         render_as_batch=True,
-        compare_type=compare_type
+        compare_type=compare_type,
+        include_object=include_object
     )
 
     with context.begin_transaction():
@@ -69,7 +81,8 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             render_as_batch=True,
-            compare_type=compare_type
+            compare_type=compare_type,
+            include_object=include_object
         )
 
         with context.begin_transaction():
